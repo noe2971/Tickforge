@@ -30,6 +30,7 @@ add_executable(tickforge_tests
     test_sim.cpp
     test_sim_properties.cpp
     test_mm_strategies.cpp
+    test_replay_export.cpp
 )
 
 target_compile_options(tickforge_tests PRIVATE -Wall -Wextra -Wpedantic)

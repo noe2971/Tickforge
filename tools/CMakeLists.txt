@@ -34,3 +34,7 @@ target_compile_options(sim_demo PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(mm_study mm_study.cpp)
 target_link_libraries(mm_study PRIVATE tickforge_core Threads::Threads)
 target_compile_options(mm_study PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(export_replay export_replay.cpp)
+target_link_libraries(export_replay PRIVATE tickforge_core)
+target_compile_options(export_replay PRIVATE -Wall -Wextra -Wpedantic)
