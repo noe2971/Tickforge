@@ -1253,6 +1253,53 @@ fill event's immediate impact, none of it other traders reacting; the message th
   export; 2 new Python tests (10 pass) check the new fields against the CSVs.
 - CI: `actions/checkout@v5`, `actions/setup-node@v5` and `astral-sh/setup-uv@v7`, the first versions of each
   that run on Node 24 (`setup-uv@v6` still declares Node 20), to clear the Node 20 deprecation warning.
+  The first run on them (commit `dfff245`) passed all jobs and shows no Node 20 annotation.
+
+## 2026-11-29 — Audit: trials 3 and 4 (Rules T and U)
+
+Run: `tools/run_mm_study.sh 3`, then `4`, both at commit `dfff245`, on `AC Power` with Low Power Mode off at
+start and end (`results/mm_study/trial_3/run_log.txt`, `trial_4/run_log.txt`). Trial 4 was run before trial
+3's results were opened. **80 of 80 runs valid in each**, 0 queue anomalies. 80 lines each in
+`research/trials.jsonl`. Results in `results/mm_study/trial_3/` and `trial_4/` (same files as trial 2, plus
+`markout_decomposition.csv`).
+
+Hypotheses (written before the run):
+- T1. "Max |inventory| <= 500 in all 80 runs of trial 3": **confirmed**. Largest 500, 0 runs above
+  (trial 2: 20 runs, up to 590).
+- T2. "Trial 2's headline findings hold in trial 3": **confirmed**. Naive fill rate above queue-aware in 40
+  of 40 pairs; net P&L negative in 59 of 80; mid markout negative at horizon 0 and at 1 s in 80 of 80.
+- T3. "Queue-aware P&L change from trial 2 smaller than trial 2's naive-minus-queue-aware gap in at least 6
+  of 8 latency-0 cells": **confirmed, 8 of 8.** The change was -$47.92 to +$40.41; the gaps were $46.25 to
+  $3,140.59 in size.
+- U1. "Trial 4's symmetric runs equal trial 3's": **confirmed, 40 of 40** (every column but the ids).
+- U2. "Trial 4's A-S fill rate below trial 3's in all 40 A-S runs": **confirmed, 40 of 40.**
+- U3. "T2's findings hold in trial 4": **confirmed**. 40 of 40; net P&L negative in 65 of 80; 80 of 80.
+
+Measured after the run (descriptive):
+- Trial 3 leaves every trial 2 headline count as it was: net P&L negative in 59 (gross 72); naive minus
+  queue-aware P&L positive in 33 pairs and negative in 7 (5 and 3 at latency 0); latency 0 -> 10 ms fill rate
+  up in 8 of 8, filled shares down in 5, profit per filled share down in 6 (both exceptions COLB), fills
+  from crossing adds up in 8 and from executions down in 7; shares quoted down in 8 of 8 (7 in trial 2). The changes are in queue-aware details, and 10 naive runs have
+  exactly trial 2's P&L.
+- **Trial 4 changes Avellaneda-Stoikov a lot.** At latency 0, queue-aware fill rate (trial 3 -> 4): AAPL
+  7.30% -> 3.50%, MSFT 24.28% -> 2.01%, INTC 33.58% -> 1.67%, COLB 2.24% -> 1.26%. Fills on MSFT 22,466 ->
+  1,513, INTC 6,715 -> 245; quotes behind the best price on MSFT 8,621 -> 25,748. Queue-aware P&L: AAPL
+  -$8,725.65 -> -$4,340.48, MSFT -$1,025.91 -> -$532.84, INTC -$348.87 -> -$60.97, COLB $50.06 -> $88.10.
+  Naive P&L: AAPL -$5,614.50 -> -$1,349.60, MSFT $345.20 -> -$380.40, INTC $214.00 -> -$22.20, COLB $5.70
+  -> $70.20. Reading (fits the quote counts, not tested on its own): on these one-tick stocks r - delta/2 sits
+  close to the best bid; the nearest cent often *was* the best bid, while rounding down puts the quote a tick
+  behind it, where it rarely trades. Trial 2's A-S volume depended on a rounding its rule did not allow.
+- Counts that differ in trial 4: net P&L negative in 65 of 80 (gross 70); naive minus queue-aware P&L
+  positive in 31, negative in 9 (5 and 3 at latency 0); 1 s markout against the fill price negative in 75 of
+  80; latency 0 -> 10 ms fill rate up in 8 of 8 and crossing-add fills up in 8, but filled shares down in
+  only 2, execution fills down in 5, profit per filled share down in 5 (exceptions: symmetric COLB, A-S MSFT,
+  A-S COLB). One COLB run (A-S, naive, 10 ms) ended flat, so
+  "every COLB run ended with 300 to 500 shares" holds in trials 2 and 3 only.
+- Rule S split in trials 3 and 4: drift after the event negative at 1 s in 80 of 80 runs in each; the
+  filling message's share of the horizon-0 markout, queue-aware, latency 0: 0.40 to 0.93 (trial 3) and 0.40
+  to 0.94 (trial 4).
+- Presentation (Rule V): trial 2 stays the pre-registered headline in the README and the viewer; trials 3 and
+  4 are reported next to it, with every headline claim re-checked on each.
 
 ## Open questions
 

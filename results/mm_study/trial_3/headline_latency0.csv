@@ -1,0 +1,17 @@
+strategy,symbol,fill_model,pnl_usd,fills,fill_rate,markout_1s_mid_cents,markout_1s_vs_fill_cents,max_abs_inventory,pnl_per_share_usd
+symmetric,AAPL,naive,-9025.90,36893,0.228205,-0.9776,-0.2647,500,-0.002447
+symmetric,AAPL,queue_aware,-6641.74,22050,0.100229,-1.1526,-0.4578,500,-0.004610
+symmetric,MSFT,naive,-1076.00,21930,0.321295,-0.6818,-0.1521,500,-0.000491
+symmetric,MSFT,queue_aware,-1418.87,15676,0.172983,-0.7724,-0.2460,500,-0.001431
+symmetric,INTC,naive,238.00,8490,0.449968,-0.7253,-0.2184,500,0.000280
+symmetric,INTC,queue_aware,-255.74,4983,0.278611,-0.8108,-0.3199,500,-0.000606
+symmetric,COLB,naive,-218.10,1037,0.178179,-1.2642,-0.3915,500,-0.002103
+symmetric,COLB,queue_aware,-142.22,621,0.076585,-1.5690,-0.5876,500,-0.003584
+avellaneda_stoikov,AAPL,naive,-5614.50,24415,0.126748,-0.9412,-0.3737,500,-0.002300
+avellaneda_stoikov,AAPL,queue_aware,-8725.65,17291,0.073002,-1.0030,-0.8333,500,-0.006847
+avellaneda_stoikov,MSFT,naive,345.20,28016,0.336226,-0.5426,-0.1542,500,0.000123
+avellaneda_stoikov,MSFT,queue_aware,-1025.91,22466,0.242835,-0.5596,-0.2408,500,-0.000613
+avellaneda_stoikov,INTC,naive,214.00,10570,0.478735,-0.6218,-0.2098,500,0.000202
+avellaneda_stoikov,INTC,queue_aware,-348.87,6715,0.335834,-0.6744,-0.2958,500,-0.000589
+avellaneda_stoikov,COLB,naive,5.70,381,0.062944,-1.5131,-0.0971,500,0.000150
+avellaneda_stoikov,COLB,queue_aware,50.06,193,0.022376,-1.8509,-0.4207,500,0.004078

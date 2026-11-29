@@ -1,0 +1,5 @@
+trial: 3
+commit: dfff245
+start: 2026-11-29T23:15:24Z  AC Power; Low Power Mode off  (adapter 30W, battery 93%; AC attached; not charging)
+end:   2026-11-29T23:15:26Z  AC Power; Low Power Mode off  (adapter 30W, battery 92%; charging; (no estimate))
+power unchanged: yes
