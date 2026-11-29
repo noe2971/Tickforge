@@ -298,6 +298,13 @@
       });
     }
 
+    // Counts quoted in the static text, computed from the data (never typed in).
+    var M = C.modelFacts(S.runs, S.invented);
+    $('netNeg').textContent = M.netNeg;
+    $('runCount').textContent = M.runs;
+    $('modelText').textContent = 'Across all ' + M.pairs + ' pairs of runs the naive model reported a higher fill rate than the queue-aware one in ' + M.naiveRateHigher +
+      '. Its P&L was higher in ' + M.inventedPos + ' pairs and lower in ' + M.inventedNeg + ', so it misstates profit in both directions. Pick a latency to compare.';
+
     function draw() {
       controls($('stratControls'), strategies, st.strategy, function (v) { st.strategy = v; draw(); }, function (it) { return it[1]; });
       controls($('latControls'), S.latencies_ns, st.latency, function (v) { st.latency = v; draw(); }, function (v) { return 'Latency ' + latLabel[v]; });
@@ -333,14 +340,15 @@
       var pps0 = q0.pnl_usd / q0.filled_shares, pps1 = q1.pnl_usd / q1.filled_shares;
       var F = C.latencyFacts(S.runs, 10000000);
       var nameOf = function (id) { return strategies.filter(function (s) { return s[0] === id; })[0][1]; };
-      var exceptions = F.perShareExceptions.map(function (e) { return nameOf(e.strategy) + ' on ' + e.symbol; }).join(' and ');
+      var names = F.perShareExceptions.map(function (e) { return nameOf(e.strategy) + ' on ' + e.symbol; });
+      var exceptions = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join('');
       $('latencyText').textContent = 'Queue-aware, ' + nameOf(st.strategy) + ' on ' + st.symbol + ': from zero latency to 10 ms the fill rate goes from ' +
         pct(q0.fill_rate) + ' to ' + pct(q1.fill_rate) + ', filled shares from ' + C.thousands(q0.filled_shares) + ' to ' + C.thousands(q1.filled_shares) +
         ', and P&L from ' + signedDollars(q0.pnl_usd, 2) + ' to ' + signedDollars(q1.pnl_usd, 2) + ' (per filled share, ' + signedDollars(pps0, 4) + ' to ' + signedDollars(pps1, 4) + '). ' +
-        'Across the ' + F.pairs + ' strategy and stock pairs the fill rate was higher at 10 ms in ' + F.rateUp + ', but filled shares were lower in ' + F.filledDown +
-        ': the rate rises mostly because a slower strategy sends fewer orders (shares quoted fell in ' + F.acceptedDown + '). Fills from a real order arriving at our price rose in ' +
+        'Across the ' + F.pairs + ' strategy and stock pairs the fill rate was higher at 10 ms in ' + F.rateUp + '. Part of that is a smaller denominator: a slower strategy sends fewer orders, and shares quoted fell in ' +
+        F.acceptedDown + '. Filled shares were higher in ' + (F.pairs - F.filledDown) + ' and lower in ' + F.filledDown + '. Fills from a real order arriving at our price rose in ' +
         F.crossUp + ' and fills from real trades fell in ' + F.execDown + '. One reading that fits these counts, not tested on its own: a slower strategy leaves stale quotes in the book and incoming orders pick them off. ' +
-        'Profit per filled share was lower in ' + F.perShareDown + ' of ' + F.pairs + (exceptions ? '; the exceptions are ' + exceptions + ', where the inventory still held at 15:55 decides the sign.' : '.');
+        'Profit per filled share was lower in ' + F.perShareDown + ' of ' + F.pairs + (exceptions ? '; the exceptions are ' + exceptions + '.' : '.');
 
       // Markouts at latency 0.
       var hs = S.horizons_ns;

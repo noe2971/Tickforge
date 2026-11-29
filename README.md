@@ -58,60 +58,71 @@ Correctness checks behind those numbers: 110,000,000 fuzz events with 0 mismatch
 
 ## Headline results
 
-Two market-making strategies (a symmetric quoter one tick inside the spread, and Avellaneda-Stoikov) on AAPL, MSFT, INTC and COLB, 30 January 2019, quoting 09:35 to 15:55, under both fill models and five latencies from 0 to 10 ms. That is 80 runs, all valid, all reported ([full report](results/mm_study/report.md)). These are trial 2, the pre-registered run. An audit later fixed two strategy bugs as trials 3 and 4 ([below](#corrections-after-an-audit-trials-3-and-4)). The first four findings hold in both; the latency finding holds only in part in trial 4.
+Two market-making strategies (a symmetric quoter one tick inside the spread, and Avellaneda-Stoikov) on AAPL, MSFT, INTC and COLB, 30 January 2019, quoting 09:35 to 15:55, under both fill models and five latencies from 0 to 10 ms. That is 80 runs, all valid, all reported ([full report](results/mm_study/trial_4/report.md)). These are **trial 4**: the pre-registered study with two strategy bugs fixed, so it runs exactly as its locked rules say. The original run, trial 2, and its bugs are [below](#the-original-run-trial-2-and-its-two-bugs).
 
-- **Neither strategy was profitable that day.** Net P&L was negative in 59 of 80 runs, and in 72 of 80 before the assumed maker rebate.
+- **Neither strategy was profitable that day.** Net P&L was negative in 65 of 80 runs, and in 70 of 80 before the assumed maker rebate. At zero latency the queue-aware P&L was negative in 7 of 8 strategy and stock cells.
 - **The naive model overstates fill rates in every case**: higher than queue-aware in 40 of 40 pairs of runs.
-- **It misstates P&L in both directions.** Naive minus queue-aware P&L was positive in 33 pairs and negative in 7. For the symmetric quoter on AAPL, which loses money per share even under the naive model, the extra volume the naive model invents makes its loss larger (-$9,025.90 against -$6,593.82).
-- **Fills are adversely selected, but most of the instant move is mechanical.** The midpoint markout is negative at horizon zero and at one second in all 80 runs. Horizon zero spans one nanosecond, so it measures the fill event itself, not anyone reacting to it. On its own, the message that filled us is 40% to 93% of it in the queue-aware runs at zero latency (78% pooled): the trade also took the last shares at our price, or the order that would have traded with us still shows as the new best price in the real feed. The move *after* the event has no such mechanical part, and it is against the fill in all 80 runs (−0.15 to −0.88 cents per share by one second, queue-aware, zero latency). That is the adverse selection proper ([split](results/mm_study/markout_decomposition.csv), method in [`PROGRESS.md`](PROGRESS.md), Rule S).
-- **Higher latency raises the fill *rate*, mostly by quoting less, and lowers profit per filled share.** From zero latency to 10 ms the queue-aware fill rate rose in all 8 strategy and stock pairs, but filled shares fell in 5 of 8: shares quoted fell in 7 of 8. Fills from a real order arriving at our stale price rose in 8 of 8, fills from real trades fell in 7 of 8, and profit per filled share fell in 6 of 8. The two exceptions are COLB, whose 20 runs range from −$218.10 to +$129.80, set mostly by the inventory held at 15:55.
+- **It misstates P&L in both directions.** Naive minus queue-aware P&L was positive in 31 pairs and negative in 9. For the symmetric quoter on AAPL, which loses money per share even under the naive model, the extra volume the naive model invents makes its loss larger (−$9,025.90 against −$6,641.74). For Avellaneda-Stoikov on AAPL it flatters instead (−$1,349.60 against −$4,340.48).
+- **Fills are adversely selected, but most of the instant move is mechanical.** The midpoint markout is negative at horizon zero and at one second in all 80 runs. Horizon zero spans one nanosecond, so it measures the fill event itself, not anyone reacting to it. On its own, the message that filled us is 40% to 94% of it in the queue-aware runs at zero latency (77% pooled): the trade also took the last shares at our price, or the order that would have traded with us still shows as the new best price in the real feed. The move *after* the event has no such mechanical part, and it is against the fill in all 80 runs (−0.41 to −1.22 cents per share by one second, queue-aware, zero latency). That is the adverse selection proper ([split](results/mm_study/trial_4/markout_decomposition.csv), method in [`PROGRESS.md`](PROGRESS.md), Rule S).
+- **Higher latency raises the fill rate; what it does to profit per share is mixed.** From zero latency to 10 ms the queue-aware fill rate rose in all 8 strategy and stock pairs. Shares quoted fell in 8 of 8 (a slower strategy sends fewer orders) and filled shares rose in 6 of 8. Fills from a real order arriving at our stale price rose in 8 of 8 and fills from real trades fell in 5 of 8. Profit per filled share fell in 5 of 8; the exceptions are symmetric COLB, Avellaneda-Stoikov MSFT and Avellaneda-Stoikov COLB.
 
-At zero latency, which no real system has; it bounds the queue effect, and every latency is in the [report](results/mm_study/report.md) (P&L in dollars at 15:55; fill rate = filled shares over shares quoted):
+At zero latency, which no real system has; it bounds the queue effect, and every latency is in the [report](results/mm_study/trial_4/report.md) (P&L in dollars at 15:55; fill rate = filled shares over shares quoted):
 
 | Strategy | Stock | P&L naive | P&L queue-aware | Fill rate naive | Fill rate queue-aware |
 |---|---|---:|---:|---:|---:|
-| Symmetric | AAPL | -9,025.90 | -6,593.82 | 22.82% | 10.02% |
-| Symmetric | MSFT | -1,076.00 | -1,459.28 | 32.13% | 17.32% |
-| Symmetric | INTC | 238.00 | -266.66 | 44.99% | 27.86% |
-| Symmetric | COLB | -218.10 | -135.00 | 17.82% | 7.62% |
-| Avellaneda-Stoikov | AAPL | -5,614.50 | -8,755.09 | 12.67% | 7.32% |
-| Avellaneda-Stoikov | MSFT | 345.20 | -1,058.02 | 33.62% | 24.36% |
-| Avellaneda-Stoikov | INTC | 214.00 | -358.29 | 47.87% | 33.77% |
-| Avellaneda-Stoikov | COLB | 5.70 | 51.95 | 6.29% | 2.25% |
+| Symmetric | AAPL | -9,025.90 | -6,641.74 | 22.82% | 10.02% |
+| Symmetric | MSFT | -1,076.00 | -1,418.87 | 32.13% | 17.30% |
+| Symmetric | INTC | 238.00 | -255.74 | 45.00% | 27.86% |
+| Symmetric | COLB | -218.10 | -142.22 | 17.82% | 7.66% |
+| Avellaneda-Stoikov | AAPL | -1,349.60 | -4,340.48 | 5.50% | 3.50% |
+| Avellaneda-Stoikov | MSFT | -380.40 | -532.84 | 3.31% | 2.01% |
+| Avellaneda-Stoikov | INTC | -22.20 | -60.97 | 2.10% | 1.67% |
+| Avellaneda-Stoikov | COLB | 70.20 | 88.10 | 3.37% | 1.26% |
 
 Charts, per-latency tables and markout curves: the [interactive results](https://noe2971.github.io/tickforge/#results) and the [two-page write-up](docs/writeup.md).
 
-## Corrections after an audit: trials 3 and 4
+## The original run (trial 2) and its two bugs
 
-An audit before publishing found two bugs in the strategies. Each fix ran as a new trial, with its rules and hypotheses committed before it ran ([`PROGRESS.md`](PROGRESS.md), Rules T and U). Trial 2 is unchanged and stays the headline because it was pre-registered; rerunning it reproduces its CSVs byte for byte. Reports: [trial 3](results/mm_study/trial_3/report.md), [trial 4](results/mm_study/trial_4/report.md).
+Trial 2 was the pre-registered run: its rules were committed to [`PROGRESS.md`](PROGRESS.md) before it ran. It is kept unchanged ([report](results/mm_study/report.md)), and rerunning it today reproduces its CSVs byte for byte. An audit before publishing found two bugs, both in the strategies, none in the order book or the simulator. Each fix ran as a new trial, with its rules and hypotheses committed before it ran (Rules T and U), and every hypothesis written for them held. Trial 4 has both fixes. Making it the headline was decided after its results were seen, because it is the run that does what the locked rules say; that decision is recorded in `PROGRESS.md`.
 
-- **Trial 3: the inventory limit holds.** Orders are now sized from the position plus every order still open on that side, including one whose replacement is in flight. Maximum |inventory| is 500 in all 80 runs (trial 2: 20 runs above 500, up to 590). Every count in the bullets above is unchanged except one (shares quoted fell in 8 of 8 pairs, not 7), and queue-aware P&L at zero latency moved by only −$47.92 to +$40.41.
-- **Trial 4: Avellaneda-Stoikov rounds the way its rule says.** The rule rounds quotes away from the midpoint. Trial 2's code rounded to the nearest cent, which moves a quote toward the midpoint about half the time. On these one-tick stocks that often put the quote at the best price instead of a tick behind it. The symmetric quoter does not round and is identical to trial 3. Avellaneda-Stoikov at zero latency, trial 3 → trial 4:
+1. **The inventory limit leaked.** The 500-share limit was checked against the position reported to the strategy. When the strategy moved a quote, the old order could still fill before the replacement reached the exchange, and then the replacement could fill in full. At zero latency this happens inside one nanosecond, because real messages win ties. 20 of the 40 queue-aware runs went past 500, up to 590. The fix sizes each order from the position plus every order still open on that side, including one being replaced. [Trial 3](results/mm_study/trial_3/report.md) has this fix alone: largest |inventory| 500 in all 80 runs, and queue-aware P&L at zero latency moved by only −$47.92 to +$40.41.
+2. **Avellaneda-Stoikov rounded toward the midpoint.** Its locked rule rounds quotes away from the midpoint (bid down, ask up). The code rounded to the nearest cent, and its unit test encoded that, so half the time a quote moved toward the midpoint. On these one-tick stocks the nearest cent was often the best price itself, so trial 2's quotes joined the queue where the rule puts them a tick behind. The symmetric quoter does not round.
 
-| Stock | Fill rate naive | Fill rate queue-aware | P&L naive ($) | P&L queue-aware ($) |
-|---|---:|---:|---:|---:|
-| AAPL | 12.67% → 5.50% | 7.30% → 3.50% | −5,614.50 → −1,349.60 | −8,725.65 → −4,340.48 |
-| MSFT | 33.62% → 3.31% | 24.28% → 2.01% | 345.20 → −380.40 | −1,025.91 → −532.84 |
-| INTC | 47.87% → 2.10% | 33.58% → 1.67% | 214.00 → −22.20 | −348.87 → −60.97 |
-| COLB | 6.29% → 3.37% | 2.24% → 1.26% | 5.70 → 70.20 | 50.06 → 88.10 |
+Zero latency, queue-aware, trial 2 → trial 4:
 
-Still true in trial 4:
-- naive fill rate above queue-aware in 40 of 40 pairs;
-- naive minus queue-aware P&L of both signs (31 positive, 9 negative);
-- midpoint markout negative at horizon zero and at one second in all 80 runs, and the drift after the event negative in all 80;
-- net P&L negative in 65 of 80 runs (70 before the rebate).
+| Strategy | Stock | P&L ($) | Fill rate |
+|---|---|---:|---:|
+| Symmetric | AAPL | −6,593.82 → −6,641.74 | 10.02% → 10.02% |
+| Symmetric | MSFT | −1,459.28 → −1,418.87 | 17.32% → 17.30% |
+| Symmetric | INTC | −266.66 → −255.74 | 27.86% → 27.86% |
+| Symmetric | COLB | −135.00 → −142.22 | 7.62% → 7.66% |
+| Avellaneda-Stoikov | AAPL | −8,755.09 → −4,340.48 | 7.32% → 3.50% |
+| Avellaneda-Stoikov | MSFT | −1,058.02 → −532.84 | 24.36% → 2.01% |
+| Avellaneda-Stoikov | INTC | −358.29 → −60.97 | 33.77% → 1.67% |
+| Avellaneda-Stoikov | COLB | 51.95 → 88.10 | 2.25% → 1.26% |
 
-What changes: from zero to 10 ms the fill rate still rose in 8 of 8 pairs and fills from a real order arriving at our price still rose in 8 of 8, but filled shares fell in only 2 of 8, fills from real trades in 5 of 8, and profit per filled share in 5 of 8. Trial 2's Avellaneda-Stoikov numbers above should be read with this table next to them.
+The headline findings, trial 2 → trial 4:
+
+| Finding | Trial 2 | Trial 4 |
+|---|---:|---:|
+| Net P&L negative (before the rebate) | 59 of 80 (72) | 65 of 80 (70) |
+| Naive fill rate above queue-aware | 40 of 40 | 40 of 40 |
+| Naive minus queue-aware P&L positive / negative | 33 / 7 | 31 / 9 |
+| Midpoint markout negative at horizon 0, at 1 s, and after the event | 80, 80, 80 | 80, 80, 80 |
+| Filling message's share of the horizon-0 markout (queue-aware, zero latency) | 40% to 93% | 40% to 94% |
+| Zero to 10 ms: fill rate up / filled shares down / profit per filled share down | 8 / 5 / 6 of 8 | 8 / 2 / 5 of 8 |
+| Largest \|inventory\| | 590 | 500 |
+
+The latency finding moved the most. In trial 2, filled shares fell from zero to 10 ms in 5 of 8 pairs, so the higher fill rate looked like quoting less rather than filling more. In trial 4 they fell in only 2. The three pairs that changed are all Avellaneda-Stoikov, and they changed between trials 3 and 4, so that part of trial 2's reading came from the rounding bug.
 
 ## Limitations
 
 - **One day of data, four stocks.** There are no significance tests, and nothing here separates an edge from noise. One trading day cannot.
 - **No hidden liquidity.** Nasdaq's non-displayed orders cannot be placed in the queue. Hidden trades (`P`) and crosses (`Q`) never fill a queue-aware order.
-- **A real order arriving at our price is assumed to trade with us.** If a real order is added on the other side at or through our resting price (with nothing ahead of us), we fill. A post-only order would have been rejected or repriced instead, so these fills are an upper bound. They are 2.3% to 48.8% of queue-aware fills, a larger share at 10 ms than at zero latency in all 8 strategy and stock pairs, so the latency result above leans on this assumption.
+- **A real order arriving at our price is assumed to trade with us.** If a real order is added on the other side at or through our resting price (with nothing ahead of us), we fill. A post-only order would have been rejected or repriced instead, so these fills are an upper bound. They are 2.3% to 48.0% of queue-aware fills, a larger share at 10 ms than at zero latency in all 8 strategy and stock pairs, so the latency result above leans on this assumption.
 - **Simplified fees.** Taker fee $0.0030 per share (the Reg NMS cap), maker rebate $0.0020 per share (an assumed middle value; the exact 2019 tier was not verified). The strategies only post, so in practice only the rebate applies. Every run also reports P&L before fees. Regulatory fees on sales (SEC Section 31, FINRA TAF) and clearing costs are not modelled; they could only lower P&L.
 - **Our orders do not affect the market.** A real order behind our filled shadow order still trades exactly as in the feed.
-- **COLB's P&L is decided by end-of-day inventory.** Every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set its sign.
-- **The inventory limit leaked in trial 2.** It was checked against the position reported to the strategy, so fills in flight could pass it: 20 of the 40 queue-aware runs went past 500 (up to 590). Fixed in trial 3 (largest |inventory| 500 in all 80 runs).
+- **COLB's P&L is decided by end-of-day inventory.** Its 20 runs range from −$218.10 to +$138.25, and 19 of them ended holding 400 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set the sign.
 - **The replay in the viewer is one four-minute window.** It was picked by a fixed rule (the busiest four minutes by message count) before any simulation ran. It illustrates the mechanics and is not evidence of an edge.
 
 ## Build and run
@@ -138,7 +149,8 @@ Then:
 build/release/tools/itch_validate data/01302019.NASDAQ_ITCH50.gz           # replay validation of the whole day
 build/release/tools/itch_top_levels data/01302019.NASDAQ_ITCH50.gz AAPL 10:00:00 --levels 10
 tools/run_book_benchmarks.sh data/01302019.NASDAQ_ITCH50.gz results/itch_01302019_book_peaks.csv   # needs mains power
-tools/run_mm_study.sh 2                                                    # the 80-run study, needs mains power
+tools/run_mm_study.sh 5                                                    # a new trial (define it in PROGRESS.md and tools/mm_study.cpp first); needs mains power
+tools/reproduce_mm_study.sh 4                                              # rerun trial 4 and check it byte for byte against results/
 ```
 
 Regenerate and view the replay page:

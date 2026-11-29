@@ -1,0 +1,11 @@
+reproduction of trial: 4
+commit: f8071b1
+start: 2026-11-29T23:30:18Z  AC Power; Low Power Mode off  (adapter 30W, battery 93%; charging; 0:44 remaining)
+end:   2026-11-29T23:30:20Z  AC Power; Low Power Mode off  (adapter 30W, battery 93%; charging; 0:44 remaining)
+runs.csv: identical to results/mm_study/trial_4/runs.csv
+markouts.csv: identical to results/mm_study/trial_4/markouts.csv
+headline_latency0.csv: identical to results/mm_study/trial_4/headline_latency0.csv
+invented_profit.csv: identical to results/mm_study/trial_4/invented_profit.csv
+latency_curve.csv: identical to results/mm_study/trial_4/latency_curve.csv
+markout_decomposition.csv: identical to results/mm_study/trial_4/markout_decomposition.csv
+all compared CSVs identical: copied markout_decomposition.csv to results/mm_study/trial_4/

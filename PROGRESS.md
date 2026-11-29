@@ -1316,6 +1316,13 @@ more runs (65 of 80, against 59).
   computed from `study.js`, and the tests assert trial 4's values.
 - Check before the switch: `tools/reproduce_mm_study.sh 4` (no time measured, so no mains needed, Rule S),
   which now also compares `markout_decomposition.csv` when the trial folder already has one.
+- Done (commit after `f8071b1`): reproduction of trial 4 at `f8071b1` gave all six CSVs byte-identical
+  (`results/mm_study/trial_4/reproduction_log.txt`). README, write-up and viewer rewritten on trial 4; the
+  write-up's tables are generated from the CSVs, and a script compared all 24 table rows in the README and
+  write-up with the CSVs (0 differences). The viewer's remaining typed-in counts (runs with negative P&L,
+  naive-higher fill rate, signs of naive minus queue-aware) are now computed (`TFCore.modelFacts`). One
+  trial 4 split row has an undefined share (naive A-S INTC hidden-trade fills, horizon-0 total exactly 0);
+  the exporter writes it as `null`. Tests: 20 Node (2 new), 10 Python, all asserting trial 4's values.
 
 ## Open questions
 

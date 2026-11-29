@@ -1,6 +1,6 @@
 """The data files behind the static viewer (docs/data/) against their sources.
 
-study.js must be a verbatim copy of numbers in results/mm_study/*.csv; replay_colb.js must
+study.js must be a verbatim copy of numbers in results/mm_study/trial_4/*.csv (the headline trial); replay_colb.js must
 satisfy the invariants the exporter promises (PROGRESS.md, Rule R). Both files are tracked
 in git, so these tests never skip.
 """
@@ -22,8 +22,12 @@ def load_js(name, variable):
     return json.loads(text[len(prefix):].rstrip().rstrip(";"))
 
 
+def opt_float(text):
+    return None if text == "" else float(text)
+
+
 def csv_rows(name):
-    with open(ROOT / "results" / "mm_study" / name, newline="") as f:
+    with open(ROOT / "results" / "mm_study" / "trial_4" / name, newline="") as f:
         return list(csv.DictReader(f))
 
 
@@ -83,11 +87,11 @@ def test_study_split_equals_markout_decomposition_csv():
         assert (got["strategy"], got["symbol"], got["model"]) == (row["strategy"], row["symbol"], row["fill_model"])
         assert got["latency_ns"] == int(row["latency_ns"]) and got["trigger_class"] == row["trigger_class"]
         assert got["fills"] == int(row["fills"])
-        assert got["h0_cents"] == float(row["h0_cents"])
-        assert got["trigger_cents"] == float(row["trigger_cents"])
-        assert got["same_ns_cents"] == float(row["same_ns_cents"])
-        assert got["drift_1s_cents"] == float(row["drift_cents_1000000000ns"])
-        assert got["trigger_share"] == float(row["trigger_share_of_h0"])
+        assert got["h0_cents"] == opt_float(row["h0_cents"])
+        assert got["trigger_cents"] == opt_float(row["trigger_cents"])
+        assert got["same_ns_cents"] == opt_float(row["same_ns_cents"])
+        assert got["drift_1s_cents"] == opt_float(row["drift_cents_1000000000ns"])
+        assert got["trigger_share"] == opt_float(row["trigger_share_of_h0"])
 
 
 def test_study_exporter_is_reproducible():

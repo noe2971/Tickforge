@@ -103,20 +103,20 @@
 
 <section id="results" class="wrap results">
   <h2>What ignoring the queue does to the numbers</h2>
-  <p class="intro">We ran two market-making strategies on four stocks for one trading day, 30 January 2019, under both fill models and five latencies: 80 runs, all reported. Neither strategy was profitable that day. Net P&amp;L was negative in 59 of the 80 runs. What these runs measure is how far the naive fill model drifts from the queue-aware one. These charts are trial 2, the pre-registered run. A later audit fixed two strategy bugs as trials 3 and 4, each run with its rules fixed in advance; the comparison is in the <a href="https://github.com/noe2971/tickforge#corrections-after-an-audit-trials-3-and-4">README</a>.</p>
+  <p class="intro">We ran two market-making strategies on four stocks for one trading day, 30 January 2019, under both fill models and five latencies: 80 runs, all reported. Neither strategy was profitable that day. Net P&amp;L was negative in <span id="netNeg">…</span> of the <span id="runCount">…</span> runs. What these runs measure is how far the naive fill model drifts from the queue-aware one. These charts are trial 4: the pre-registered study with the strategies doing exactly what their rules say. The original run, trial 2, had two bugs, explained in the <a href="https://github.com/noe2971/tickforge#the-original-run-trial-2-and-its-two-bugs">README</a>: an inventory limit that could be passed, and Avellaneda-Stoikov quotes rounded toward the midpoint.</p>
 
   <div class="controls" id="stratControls" role="group" aria-label="Strategy"></div>
 
   <div class="finding">
     <h3>The naive model fills more, in every case, but it does not always flatter profit</h3>
-    <p>Across all 40 pairs of runs the naive model reported a higher fill rate than the queue-aware one. Its P&amp;L was higher in 33 pairs and lower in 7, so it misstates profit in both directions. Pick a latency to compare.</p>
+    <p id="modelText">The naive model is compared with the queue-aware one in every pair of runs. Pick a latency to compare.</p>
     <div class="controls" id="latControls" role="group" aria-label="Latency for the bar charts"></div>
     <div class="legend inline"><span><i class="sw naive"></i>Naive: filled on touch</span><span><i class="sw queue"></i>Queue-aware</span></div>
     <div class="multiples" id="bars"></div>
   </div>
 
   <div class="finding">
-    <h3>Slower systems fill a larger share of their quotes, and usually earn less per fill</h3>
+    <h3>Slower systems fill a larger share of their quotes; what that does to profit per fill is mixed</h3>
     <p id="latencyText"></p>
     <div class="controls" id="symControls" role="group" aria-label="Stock"></div>
     <div class="pair">
@@ -143,7 +143,7 @@
     <li><strong>Fill it only when volume reaches it.</strong> A real trade fills the shadow order only after the shares ahead of it have traded or been cancelled. A real order arriving on the other side at its price also fills it, on the assumption that the order would have traded with ours. The naive model skips the queue and fills the whole order the first time anyone trades at its price.</li>
     <li><strong>Delay everything.</strong> Orders reach the exchange after a configurable latency, and a real message stamped at the same instant always wins. The strategy only sees messages delivered to it, so it can never act on the future.</li>
   </ol>
-  <p class="links"><a href="https://github.com/noe2971/tickforge/blob/main/README.md">README</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Two-page write-up</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/simulator_design.md">Simulator design</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/order_book_design.md">Order book design</a> <a href="https://github.com/noe2971/tickforge/blob/main/results/mm_study/report.md">Full study report</a></p>
+  <p class="links"><a href="https://github.com/noe2971/tickforge/blob/main/README.md">README</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Two-page write-up</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/simulator_design.md">Simulator design</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/order_book_design.md">Order book design</a> <a href="https://github.com/noe2971/tickforge/blob/main/results/mm_study/trial_4/report.md">Full study report</a></p>
 </section>
 </main>
 

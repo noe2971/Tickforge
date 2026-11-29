@@ -206,27 +206,42 @@ test('latencyFacts compares each queue-aware pair at latency 0 and the given lat
   assert.deepEqual(f.perShareExceptions, [{ strategy: 'b', symbol: 'X' }]);
 });
 
+// The committed study.js is trial 4 (results/mm_study/trial_4/); these are its values.
+
+test('modelFacts counts negative runs, naive-higher fill rates and the sign of naive minus queue-aware', () => {
+  const r = (model, latency_ns, fill_rate, pnl_usd) => ({ strategy: 's', symbol: 'X', model, latency_ns, fill_rate, pnl_usd });
+  const runs = [r('naive', 0, 0.5, 10), r('queue_aware', 0, 0.2, -5), r('naive', 5, 0.1, -1), r('queue_aware', 5, 0.3, 2)];
+  const invented = [{ invented_profit_usd: 15 }, { invented_profit_usd: -3 }, { invented_profit_usd: 0 }];
+  assert.deepEqual(C.modelFacts(runs, invented), { runs: 4, netNeg: 2, pairs: 2, naiveRateHigher: 1, inventedPos: 1, inventedNeg: 1 });
+});
+
+test('the committed study: the model counts in the page text', () => {
+  const S = loadData('study.js', 'TICKFORGE_STUDY');
+  assert.deepEqual(C.modelFacts(S.runs, S.invented), { runs: 80, netNeg: 65, pairs: 40, naiveRateHigher: 40, inventedPos: 31, inventedNeg: 9 });
+});
+
 test('the committed study: the latency counts in the page text', () => {
   const S = loadData('study.js', 'TICKFORGE_STUDY');
   const f = C.latencyFacts(S.runs, 10000000);
   assert.equal(f.pairs, 8);
   assert.equal(f.rateUp, 8, 'fill rate higher at 10 ms in all 8');
-  assert.equal(f.filledDown, 5, 'but filled shares lower in 5');
-  assert.equal(f.acceptedDown, 7, 'because fewer shares were quoted in 7');
+  assert.equal(f.filledDown, 2, 'filled shares lower in only 2');
+  assert.equal(f.acceptedDown, 8, 'fewer shares quoted in all 8');
   assert.equal(f.crossUp, 8);
-  assert.equal(f.execDown, 7);
-  assert.equal(f.perShareDown, 6);
-  assert.deepEqual(f.perShareExceptions.map(e => e.symbol), ['COLB', 'COLB']);
+  assert.equal(f.execDown, 5);
+  assert.equal(f.perShareDown, 5);
+  assert.deepEqual(f.perShareExceptions.map(e => e.strategy + ' ' + e.symbol),
+    ['symmetric COLB', 'avellaneda_stoikov MSFT', 'avellaneda_stoikov COLB']);
 });
 
 test('the committed study: the horizon-0 split counts in the page text', () => {
   const S = loadData('study.js', 'TICKFORGE_STUDY');
   const f = C.splitFacts(S.split);
   assert.equal(f.cells, 8);
-  assert.equal(f.minShare, 0.4013);
-  assert.equal(f.maxShare, 0.9315);
+  assert.equal(f.minShare, 0.4021);
+  assert.equal(f.maxShare, 0.9406);
   assert.equal(f.runs, 80);
   assert.equal(f.driftNeg, 80, 'the drift after the event is against the fill in every run');
   assert.equal(f.crossCells, 8);
-  assert.equal(f.crossBack, 7);
+  assert.equal(f.crossBack, 6);
 });

@@ -2,9 +2,9 @@
 """Copies the Step 4 study numbers the viewer needs into docs/data/study.js.
 
 Reads only results/mm_study/{latency_curve,invented_profit,markouts,runs,
-markout_decomposition}.csv (trial 2) and writes their values unchanged (numbers parsed,
+markout_decomposition}.csv of trial 4 (results/mm_study/trial_4/) and writes their values unchanged (numbers parsed,
 never recomputed or rounded), so every chart and every count in the page's text can be
-traced to a CSV in results/. See PROGRESS.md, Rule R and its audit amendment.
+traced to a CSV in results/. See PROGRESS.md, Rule R and its amendments.
 
     python3 tools/export_viewer_data.py            # from the repository root
 """
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "results" / "mm_study"
+SRC = ROOT / "results" / "mm_study" / "trial_4"  # the headline trial (PROGRESS.md, headline moved to trial 4)
 OUT = ROOT / "docs" / "data" / "study.js"
 VARIABLE = "TICKFORGE_STUDY"
 
@@ -25,6 +25,8 @@ def rows(name):
 
 
 def num(text):
+    if text == "":
+        return None  # undefined in the CSV, e.g. a share of a total that is exactly 0
     value = float(text)
     return int(value) if value == int(value) and "." not in text else value
 
@@ -72,7 +74,7 @@ def build():
         if int(r["latency_ns"]) == 0  # the curves are shown at latency 0
     ]
     return {
-        "source": "results/mm_study/ (trial 2): latency_curve.csv, invented_profit.csv, markouts.csv (latency 0 rows), "
+        "source": "results/mm_study/trial_4/ (trial 4): latency_curve.csv, invented_profit.csv, markouts.csv (latency 0 rows), "
                   "runs.csv (accepted shares, fill triggers), markout_decomposition.csv (class all, and every class at latency 0)",
         "latencies_ns": sorted({r["latency_ns"] for r in runs}),
         "horizons_ns": sorted({m["horizon_ns"] for m in markouts}),

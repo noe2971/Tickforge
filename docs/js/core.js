@@ -204,6 +204,30 @@
 
   /* ---- Study facts: every count the results text quotes, computed from study.js ---------- */
 
+  /* Over every run and every naive / queue-aware pair (same strategy, stock and latency):
+   * runs with negative net P&L, pairs where the naive fill rate is higher, and pairs where
+   * naive minus queue-aware P&L is positive or negative. */
+  function modelFacts(runs, invented) {
+    var out = { runs: runs.length, netNeg: 0, pairs: 0, naiveRateHigher: 0, inventedPos: 0, inventedNeg: 0 };
+    var qa = {};
+    runs.forEach(function (r) {
+      if (r.pnl_usd < 0) out.netNeg++;
+      if (r.model === 'queue_aware') qa[r.strategy + '|' + r.symbol + '|' + r.latency_ns] = r;
+    });
+    runs.forEach(function (n) {
+      if (n.model !== 'naive') return;
+      var q = qa[n.strategy + '|' + n.symbol + '|' + n.latency_ns];
+      if (!q) return;
+      out.pairs++;
+      if (n.fill_rate > q.fill_rate) out.naiveRateHigher++;
+    });
+    invented.forEach(function (i) {
+      if (i.invented_profit_usd > 0) out.inventedPos++;
+      else if (i.invented_profit_usd < 0) out.inventedNeg++;
+    });
+    return out;
+  }
+
   /* Queue-aware runs, latency 0 against latency `toLat`, one pair per strategy and stock. */
   function latencyFacts(runs, toLat) {
     var out = { pairs: 0, rateUp: 0, filledDown: 0, acceptedDown: 0, crossUp: 0, execDown: 0, perShareDown: 0, perShareExceptions: [] };
@@ -254,6 +278,6 @@
     decode: decode, indexAt: indexAt, clock: clock, price: price, dollars: dollars, thousands: thousands,
     ladderRows: ladderRows, queueSplit: queueSplit, barScale: barScale,
     tapeBefore: tapeBefore, fillsOf: fillsOf, account: account, neighbourFill: neighbourFill,
-    fillsBetween: fillsBetween, latencyFacts: latencyFacts, splitFacts: splitFacts
+    fillsBetween: fillsBetween, modelFacts: modelFacts, latencyFacts: latencyFacts, splitFacts: splitFacts
   };
 });
