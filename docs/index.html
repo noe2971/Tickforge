@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tickforge: replay a real order book and watch your queue position</title>
+<meta name="description" content="An interactive replay of four minutes of real Nasdaq order flow, with a simulated order's live place in the queue, and what ignoring that queue does to backtest results.">
+<meta name="theme-color" content="#13253A">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2313253A'/%3E%3Crect x='5' y='8' width='14' height='4' fill='%232B6CB0'/%3E%3Crect x='5' y='14' width='20' height='4' fill='%237A2E92'/%3E%3Crect x='5' y='20' width='11' height='4' fill='%23C2571A'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="#replay">Tickforge</a>
+    <nav aria-label="Sections">
+      <a href="#replay">Replay</a>
+      <a href="#results">Results</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Write-up</a>
+      <a href="https://github.com/noe2971/tickforge">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section id="replay" class="wrap hero">
+  <h1>A backtest says you were filled. The queue says wait.</h1>
+  <p class="lede">Tickforge replays a real day of Nasdaq order flow and keeps track of where a simulated order would stand in line at its price. Press play. The plum block is a 100-share order. The solid block in front of it is every share that has to trade or cancel before it can fill.</p>
+
+  <div class="viewer" id="viewer" aria-label="Order book replay">
+    <div class="transport">
+      <button type="button" id="play" class="btn primary" aria-keyshortcuts="Space">Play</button>
+      <div class="group" role="group" aria-label="Step through the replay">
+        <button type="button" id="prevFill" class="btn" title="Jump to the previous fill of the selected model">Previous fill</button>
+        <button type="button" id="stepBack" class="btn" aria-keyshortcuts="ArrowLeft" title="One message back">Back</button>
+        <button type="button" id="stepFwd" class="btn" aria-keyshortcuts="ArrowRight" title="One message forward">Forward</button>
+        <button type="button" id="nextFill" class="btn" title="Jump to the next fill of the selected model">Next fill</button>
+      </div>
+      <div class="group" role="group" aria-label="Playback speed" id="speeds"></div>
+      <div class="clock" aria-live="off"><span class="clock-label">Book as of</span> <span id="clock" class="mono">--:--:--.---</span> <span class="clock-label">ET</span></div>
+    </div>
+
+    <div class="timeline">
+      <div class="lanes">
+        <div class="lane-name" id="nameQ"></div>
+        <div class="lane-name" id="nameN"></div>
+      </div>
+      <div class="tracks" id="tracks">
+        <div class="lane-track" id="laneQ"></div>
+        <div class="lane-track" id="laneN"></div>
+        <input type="range" id="scrub" min="0" max="240000" step="1" value="0" aria-label="Replay position, in milliseconds from 10:00:00">
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="ladder" id="ladder">
+        <div class="ladder-head"><span>Price</span><span>Real shares at the price, and where our order stands</span><span>Shares</span></div>
+        <div id="rows"></div>
+        <div class="away" id="away"></div>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        <div class="legend">
+          <span><i class="sw ahead"></i>Ahead of our order</span>
+          <span><i class="sw ours"></i>Our order</span>
+          <span><i class="sw behind"></i>Behind it</span>
+        </div>
+      </div>
+
+      <aside class="side">
+        <div class="blk">
+          <h3>Fill model</h3>
+          <div class="group seg" role="group" aria-label="Fill model" id="models"></div>
+          <p class="note" id="modelNote"></p>
+        </div>
+        <div class="blk">
+          <h3>Our orders</h3>
+          <div id="orders"></div>
+        </div>
+        <div class="blk">
+          <h3>Position so far</h3>
+          <dl class="acct" id="acct"></dl>
+        </div>
+        <div class="blk">
+          <h3>Fills</h3>
+          <ol class="fills" id="fillList"></ol>
+        </div>
+        <div class="blk">
+          <h3>Last prints</h3>
+          <ol class="tape" id="tape"></ol>
+        </div>
+      </aside>
+    </div>
+    <p class="fail" id="fail" hidden>The replay data did not load. Open the page from the project folder or from GitHub Pages, and keep data/replay_colb.js next to it.</p>
+  </div>
+
+  <p class="caption" id="caption"></p>
+  <p class="hint">Space plays and pauses. Left and right arrows step one message at a time.</p>
+</section>
+
+<section id="results" class="wrap results">
+  <h2>What ignoring the queue does to the numbers</h2>
+  <p class="intro">We ran two market-making strategies on four stocks for one trading day, 30 January 2019, under both fill models and five latencies: 80 runs, all reported. Neither strategy was profitable that day. Net P&amp;L was negative in 59 of the 80 runs. What these runs measure is how far the naive fill model drifts from the queue-aware one.</p>
+
+  <div class="controls" id="stratControls" role="group" aria-label="Strategy"></div>
+
+  <div class="finding">
+    <h3>The naive model fills more, in every case, but it does not always flatter profit</h3>
+    <p>Across all 40 pairs of runs the naive model reported a higher fill rate than the queue-aware one. Its P&amp;L was higher in 33 pairs and lower in 7, so it misstates profit in both directions. Pick a latency to compare.</p>
+    <div class="controls" id="latControls" role="group" aria-label="Latency for the bar charts"></div>
+    <div class="legend inline"><span><i class="sw naive"></i>Naive: filled on touch</span><span><i class="sw queue"></i>Queue-aware</span></div>
+    <div class="multiples" id="bars"></div>
+  </div>
+
+  <div class="finding">
+    <h3>Slower systems fill more and earn less per fill</h3>
+    <p id="latencyText"></p>
+    <div class="controls" id="symControls" role="group" aria-label="Stock"></div>
+    <div class="pair">
+      <figure><figcaption>P&amp;L at 15:55 (dollars)</figcaption><div id="chartPnl"></div></figure>
+      <figure><figcaption>Fill rate (filled shares as a share of shares quoted)</figcaption><div id="chartRate"></div></figure>
+    </div>
+    <div class="legend inline"><span><i class="line naive"></i>Naive</span><span><i class="line queue"></i>Queue-aware</span><span class="muted">Horizontal axis: one-way latency, applied to orders and to market data.</span></div>
+  </div>
+
+  <div class="finding">
+    <h3>Fills are adversely selected from the first moment</h3>
+    <p id="markoutText"></p>
+    <div class="pair single">
+      <figure><figcaption>Midpoint move after a fill, in cents per share (negative = against us), latency 0</figcaption><div id="chartMarkout"></div></figure>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="wrap how">
+  <h2>How the simulator decides a fill</h2>
+  <ol class="steps">
+    <li><strong>Rebuild the real book.</strong> Every message of the day's Nasdaq TotalView-ITCH 5.0 feed is applied to an order book written for speed: 14.9 million book messages per second, with zero heap allocations while replaying.</li>
+    <li><strong>Place a shadow order.</strong> It never changes the real messages. It takes a place in the queue at its price: behind every real order that was already there, ahead of any that arrive later.</li>
+    <li><strong>Fill it only when volume reaches it.</strong> A real trade fills the shadow order only after the shares ahead of it have traded or been cancelled. The naive model skips this and fills the whole order the first time anyone trades at its price.</li>
+    <li><strong>Delay everything.</strong> Orders reach the exchange after a configurable latency, and a real message stamped at the same instant always wins. The strategy only sees messages delivered to it, so it can never act on the future.</li>
+  </ol>
+  <p class="links"><a href="https://github.com/noe2971/tickforge/blob/main/README.md">README</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Two-page write-up</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/simulator_design.md">Simulator design</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/order_book_design.md">Order book design</a> <a href="https://github.com/noe2971/tickforge/blob/main/results/mm_study/report.md">Full study report</a></p>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p><strong>Read these numbers with care.</strong> One trading day, four stocks. Simulated orders never move the market. Hidden liquidity is not modelled. Fees are an assumption: a $0.0030 taker fee and a $0.0020 maker rebate. The replay above is one four-minute window picked by a fixed rule before any simulation ran; it illustrates the mechanics and is not evidence of an edge. Full list of limitations in the <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">write-up</a>.</p>
+  </div>
+</footer>
+
+<script src="data/replay_colb.js"></script>
+<script src="data/study.js"></script>
+<script src="js/core.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

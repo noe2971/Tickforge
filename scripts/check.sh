@@ -25,4 +25,19 @@ for preset in release debug-sanitize; do
     ctest --preset "$preset" -j "$jobs" --output-on-failure | tail -n 3
     # ctest's exit status (not its text) decides; pipefail propagates it.
 done
+
+# Viewer: pure-logic tests (Node) and the data-file tests (Python). Skipped with a
+# message, never silently, if the tool is missing.
+echo "== viewer: node tests"
+if command -v node > /dev/null; then
+    node --test tests/js 2>&1 | grep -E "^ℹ (tests|pass|fail)"
+else
+    echo "node not found: viewer tests NOT run"
+fi
+echo "== viewer: data file tests"
+if command -v uv > /dev/null; then
+    (cd python && uv run --no-project --with pytest pytest tests/test_viewer_data.py -q 2>&1 | tail -n 2)
+else
+    echo "uv not found: viewer data tests NOT run"
+fi
 echo "All checks passed."

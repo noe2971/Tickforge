@@ -1026,6 +1026,49 @@ and 4, and every statistic it shows from a study comes from `results/`.
   no-future-data rule) in `tests/test_replay_export.cpp`; a Python test of the
   committed data file's invariants; Node tests of the viewer's pure logic.
 
+## 2026-11-29 — Replay viewer: build log and results (Rule R)
+
+Built: `include/tickforge/sim/replay_export.hpp`, `src/sim/replay_export.cpp`
+(recorder over two simulators in lockstep, window picker, verifier, data writer),
+`tools/export_replay`, `tools/export_viewer_data.py`, and the static page in `docs/`
+(`index.html`, `css/`, `js/core.js` and `charts.js` for tested logic, `js/app.js` for
+drawing, `data/replay_colb.js`, `data/study.js`, `.nojekyll`). Data load through
+`<script src>`, so the page also opens from a plain file once its CSS and JS are beside it.
+
+Export run (`export_replay data/01302019_AAPL_MSFT_INTC_COLB.tfc COLB docs/data/replay_colb.js`),
+with the window chosen by the rule, not by me:
+- Rule picked **10:00:00 to 10:04:00 ET**: 1,390 COLB book messages in the window, the most of
+  the 327 whole-minute starts compared (10:00 is also the earliest candidate). The exporter
+  counted 1,393 messages in the window: the 1,390 book messages plus the 3 hidden-trade `P`
+  messages, so the two independent counts agree.
+- 1,107 frames kept (opening frame + 1,106 of 1,393 messages; 287 messages changed nothing visible).
+- Verification against `ReferenceBook` + `top_levels_at`: 1,104 frames checked, 3 skipped (their
+  timestamp is shared with another message), **0 mismatched**. The real book was identical in the
+  two tracks in every frame. 0 look-ahead violations, 0 `ahead` underflows, 0 queue anomalies.
+- Queue-aware: 222 orders sent, **3 fills, 100 shares** (one order, filled 6 + 38 + 56 shares by
+  executions within 54 microseconds at 10:01:57.963), P&L at 10:04:00 -$5.80, end inventory +100.
+  Naive: 227 orders, **6 fills, 600 shares**, P&L -$14.80, end inventory +400. (One window: an
+  illustration only; the strategy reacts to its fills, so the two tracks are different days of orders.)
+- File size: 149,911 bytes (19,056 gzipped). The study data file is 33,472 bytes.
+
+Tests: 14 new C++ tests (181 pass in release and in ASan + UBSan). Planted bug: recording each
+frame *before* its message is applied made 7 tests fail, including the real-day check against the
+independent engine; reverted. 15 Node tests of the viewer logic (a planted off-by-one in the frame
+lookup failed 3; reverted); one of them rebuilds cash and mark-to-market from the exported fills
+and equals the simulator's final cash and mark-to-market to the micro-dollar for both tracks. 8
+Python tests compare `study.js` with the CSVs and check the replay file's invariants.
+
+Claims on the page, checked against `results/mm_study/runs.csv` before being written (all 80 runs valid):
+- Net P&L negative in 59 of 80 runs (gross, before the rebate, in 72).
+- Naive fill rate above queue-aware in 40 of 40 pairs (and naive filled shares >= in 40 of 40).
+- Naive minus queue-aware P&L positive in 33 pairs, negative in 7 (at latency 0: 5 positive, 3 negative).
+- Midpoint markout at horizon 0 negative in all 80 runs; markout against the fill price at 1 s negative in 77.
+- Latency 0 -> 10 ms, queue-aware: fill rate higher in 8 of 8 strategy-and-stock pairs; P&L per filled
+  share lower in 6 of 8 (the two exceptions are both COLB).
+- Horizon-0 markout compares the midpoint after the filling message with the midpoint just before it,
+  so part of it is mechanical (the trade that fills us can take the last shares at our price). This
+  was not separated from true adverse selection in these data.
+
 ## Open questions
 
 - Target platform/toolchain versions to pin in CI (currently using whatever
