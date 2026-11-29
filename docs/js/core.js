@@ -202,11 +202,58 @@
     return fills.filter(function (f) { return f.track === track && f.t > from && f.t <= to; });
   }
 
+  /* ---- Study facts: every count the results text quotes, computed from study.js ---------- */
+
+  /* Queue-aware runs, latency 0 against latency `toLat`, one pair per strategy and stock. */
+  function latencyFacts(runs, toLat) {
+    var out = { pairs: 0, rateUp: 0, filledDown: 0, acceptedDown: 0, crossUp: 0, execDown: 0, perShareDown: 0, perShareExceptions: [] };
+    var by = {};
+    runs.forEach(function (r) { if (r.model === 'queue_aware') by[r.strategy + '|' + r.symbol + '|' + r.latency_ns] = r; });
+    runs.forEach(function (a) {
+      if (a.model !== 'queue_aware' || a.latency_ns !== 0) return;
+      var b = by[a.strategy + '|' + a.symbol + '|' + toLat];
+      if (!b) return;
+      out.pairs++;
+      if (b.fill_rate > a.fill_rate) out.rateUp++;
+      if (b.filled_shares < a.filled_shares) out.filledDown++;
+      if (b.accepted_shares < a.accepted_shares) out.acceptedDown++;
+      if (b.fills_by_crossing_add > a.fills_by_crossing_add) out.crossUp++;
+      if (b.fills_by_exec < a.fills_by_exec) out.execDown++;
+      if (b.pnl_usd / b.filled_shares < a.pnl_usd / a.filled_shares) out.perShareDown++;
+      else out.perShareExceptions.push({ strategy: a.strategy, symbol: a.symbol });
+    });
+    return out;
+  }
+
+  /* Horizon-0 split (PROGRESS.md, Rule S): the range of the filling message's share of the
+   * horizon-0 markout over the queue-aware latency-0 cells, how many runs had a negative drift
+   * from horizon 0 to 1 s, and in how many queue-aware latency-0 cells crossing-add fills moved
+   * back toward us afterwards. */
+  function splitFacts(split) {
+    var out = { cells: 0, minShare: Infinity, maxShare: -Infinity, runs: 0, driftNeg: 0, crossCells: 0, crossBack: 0 };
+    split.forEach(function (s) {
+      var qa0 = s.model === 'queue_aware' && s.latency_ns === 0;
+      if (s.trigger_class === 'all') {
+        out.runs++;
+        if (s.drift_1s_cents < 0) out.driftNeg++;
+        if (qa0) {
+          out.cells++;
+          out.minShare = Math.min(out.minShare, s.trigger_share);
+          out.maxShare = Math.max(out.maxShare, s.trigger_share);
+        }
+      } else if (s.trigger_class === 'crossing_add' && qa0) {
+        out.crossCells++;
+        if (s.drift_1s_cents > 0) out.crossBack++;
+      }
+    });
+    return out;
+  }
+
   return {
     BUY: BUY, SELL: SELL,
     decode: decode, indexAt: indexAt, clock: clock, price: price, dollars: dollars, thousands: thousands,
     ladderRows: ladderRows, queueSplit: queueSplit, barScale: barScale,
     tapeBefore: tapeBefore, fillsOf: fillsOf, account: account, neighbourFill: neighbourFill,
-    fillsBetween: fillsBetween
+    fillsBetween: fillsBetween, latencyFacts: latencyFacts, splitFacts: splitFacts
   };
 });

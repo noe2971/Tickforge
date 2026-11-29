@@ -40,21 +40,21 @@ Apple M5 Pro (15 logical cores), 24 GiB, macOS 26.6.2, Apple clang 21 with `-O3`
 |---|---|
 | ITCH parse, whole 4.76 GB gzip file (zlib inflate + frame + decode) | 11.90 s, 30.95 M messages/s, 944.7 MB/s uncompressed |
 | Frame + decode alone (zlib excluded) | 199.2 M messages/s |
-| Book replay, `FastBook` | 24.29 s, 14.9 M book messages/s, **66.9 ns per message**, **0 heap allocations** |
-| Book replay, `ReferenceBook` | 91.61 s, 4.0 M book messages/s, 252.3 ns per message, 442,865,912 heap allocations |
+| Book replay, `FastBook` (frame + decode + book update) | 24.29 s, 14.9 M book messages/s, **66.9 ns per book message**, **0 heap allocations** |
+| Book replay, `ReferenceBook` (same) | 91.61 s, 4.0 M book messages/s, 252.3 ns per book message, 442,865,912 heap allocations |
 | **Speedup, `FastBook` over `ReferenceBook`** | **3.77x** (identical books at all 11 checkpoints) |
 
-Per-call latency, nanoseconds (clock tick 41.667 ns, so each value is accurate to one tick):
+Per-call latency, nanoseconds. The clock (`mach_absolute_time`) ticks every 41.667 ns, so every percentile is a whole number of ticks, accurate to one tick: a p50 of one tick (41.7) or less (<41.7) only says the call is fast. The mean, from the same runs, is the better central number. The timer's own cost (3.85 ns mean) is included.
 
-| Call | `FastBook` p50 / p99 / p99.9 | `ReferenceBook` p50 / p99 / p99.9 |
+| Call | `FastBook` p50 / p99 / p99.9 / mean | `ReferenceBook` p50 / p99 / p99.9 / mean |
 |---|---:|---:|
-| add | 41.7 / 250.0 / 416.7 | 166.7 / 750.0 / 1,041.7 |
-| execute | 41.7 / 416.7 / 541.7 | 166.7 / 958.3 / 1,291.7 |
-| cancel | 0.0 / 250.0 / 416.7 | 41.7 / 458.3 / 583.3 |
-| delete | 41.7 / 416.7 / 625.0 | 166.7 / 958.3 / 1,250.0 |
-| replace | 83.3 / 625.0 / 833.3 | 333.3 / 1,125.0 / 1,458.3 |
+| add | 41.7 / 250.0 / 416.7 / 53.3 | 166.7 / 750.0 / 1,041.7 / 232.2 |
+| execute | 41.7 / 416.7 / 541.7 / 62.1 | 166.7 / 958.3 / 1,291.7 / 232.6 |
+| cancel | <41.7 / 250.0 / 416.7 / 29.3 | 41.7 / 458.3 / 583.3 / 67.4 |
+| delete | 41.7 / 416.7 / 625.0 / 65.2 | 166.7 / 958.3 / 1,250.0 / 239.1 |
+| replace | 83.3 / 625.0 / 833.3 / 130.2 | 333.3 / 1,125.0 / 1,458.3 / 396.4 |
 
-Correctness checks behind those numbers: 110,000,000 fuzz events with 0 mismatches between the engines (and 11,000,000 more under AddressSanitizer and UBSan); 363,118,215 real book messages replayed with 0 exceptions; 181 tests passing in release and sanitizer builds.
+Correctness checks behind those numbers: 110,000,000 fuzz events with 0 mismatches between the engines (and 11,000,000 more under AddressSanitizer and UBSan); 363,118,215 real book messages replayed with 0 exceptions; 189 tests passing in release and sanitizer builds.
 
 ## Headline results
 
@@ -63,10 +63,10 @@ Two market-making strategies (a symmetric quoter one tick inside the spread, and
 - **Neither strategy was profitable that day.** Net P&L was negative in 59 of 80 runs, and in 72 of 80 before the assumed maker rebate.
 - **The naive model overstates fill rates in every case**: higher than queue-aware in 40 of 40 pairs of runs.
 - **It misstates P&L in both directions.** Naive minus queue-aware P&L was positive in 33 pairs and negative in 7. For the symmetric quoter on AAPL, which loses money per share even under the naive model, the extra volume the naive model invents makes its loss larger (-$9,025.90 against -$6,593.82).
-- **Fills suffer immediate adverse selection.** The midpoint move against a fill is negative at horizon zero and again after one second in all 80 runs. Part of the horizon-zero move is mechanical, and these data do not separate that from true adverse selection.
-- **Higher latency raises fill rates and lowers profit per fill.** Going from zero latency to 10 ms, the queue-aware fill rate rose in all 8 strategy and stock pairs and profit per filled share fell in 6 of 8. The two exceptions are COLB, where P&L is a few tens of dollars.
+- **Fills are adversely selected, but most of the instant move is mechanical.** The midpoint markout is negative at horizon zero and at one second in all 80 runs. Horizon zero spans one nanosecond, so it measures the fill event itself, not anyone reacting to it. On its own, the message that filled us is 40% to 93% of it in the queue-aware runs at zero latency (78% pooled): the trade also took the last shares at our price, or the order that would have traded with us still shows as the new best price in the real feed. The move *after* the event has no such mechanical part, and it is against the fill in all 80 runs (−0.15 to −0.88 cents per share by one second, queue-aware, zero latency). That is the adverse selection proper ([split](results/mm_study/markout_decomposition.csv), method in [`PROGRESS.md`](PROGRESS.md), Rule S).
+- **Higher latency raises the fill *rate*, mostly by quoting less, and lowers profit per filled share.** From zero latency to 10 ms the queue-aware fill rate rose in all 8 strategy and stock pairs, but filled shares fell in 5 of 8: shares quoted fell in 7 of 8. Fills from a real order arriving at our stale price rose in 8 of 8, fills from real trades fell in 7 of 8, and profit per filled share fell in 6 of 8. The two exceptions are COLB, whose 20 runs range from −$218.10 to +$129.80, set mostly by the inventory held at 15:55.
 
-At zero latency (P&L in dollars at 15:55; fill rate = filled shares over shares quoted):
+At zero latency, which no real system has; it bounds the queue effect, and every latency is in the [report](results/mm_study/report.md) (P&L in dollars at 15:55; fill rate = filled shares over shares quoted):
 
 | Strategy | Stock | P&L naive | P&L queue-aware | Fill rate naive | Fill rate queue-aware |
 |---|---|---:|---:|---:|---:|
@@ -85,7 +85,8 @@ Charts, per-latency tables and markout curves: the [interactive results](https:/
 
 - **One day of data, four stocks.** There are no significance tests, and nothing here separates an edge from noise. One trading day cannot.
 - **No hidden liquidity.** Nasdaq's non-displayed orders cannot be placed in the queue. Hidden trades (`P`) and crosses (`Q`) never fill a queue-aware order.
-- **Simplified fees.** Taker fee $0.0030 per share (the Reg NMS cap), maker rebate $0.0020 per share (an assumed middle value; the exact 2019 tier was not verified). The strategies only post, so in practice only the rebate applies. Every run also reports P&L before fees.
+- **A real order arriving at our price is assumed to trade with us.** If a real order is added on the other side at or through our resting price (with nothing ahead of us), we fill. A post-only order would have been rejected or repriced instead, so these fills are an upper bound. They are 2.3% to 48.8% of queue-aware fills, a larger share at 10 ms than at zero latency in all 8 strategy and stock pairs, so the latency result above leans on this assumption.
+- **Simplified fees.** Taker fee $0.0030 per share (the Reg NMS cap), maker rebate $0.0020 per share (an assumed middle value; the exact 2019 tier was not verified). The strategies only post, so in practice only the rebate applies. Every run also reports P&L before fees. Regulatory fees on sales (SEC Section 31, FINRA TAF) and clearing costs are not modelled; they could only lower P&L.
 - **Our orders do not affect the market.** A real order behind our filled shadow order still trades exactly as in the feed.
 - **COLB's P&L is decided by end-of-day inventory.** Every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set its sign.
 - **The inventory limit leaks.** The 500-share limit is checked against the position reported to the strategy, so fills in flight can pass it: 20 of the 40 queue-aware runs went past 500 (up to 590).

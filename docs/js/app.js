@@ -331,9 +331,16 @@
       $('chartRate').innerHTML = mk('fill_rate', function (v) { return (v * 100).toFixed(0) + '%'; }, 'Fill rate against latency for ' + st.symbol);
       var q0 = run(st.strategy, st.symbol, 'queue_aware', 0), q1 = run(st.strategy, st.symbol, 'queue_aware', 10000000);
       var pps0 = q0.pnl_usd / q0.filled_shares, pps1 = q1.pnl_usd / q1.filled_shares;
-      $('latencyText').textContent = 'Queue-aware, ' + strategies.filter(function (s) { return s[0] === st.strategy; })[0][1] + ' on ' + st.symbol + ': from zero latency to 10 ms the fill rate goes from ' +
-        pct(q0.fill_rate) + ' to ' + pct(q1.fill_rate) + ' and P&L from ' + signedDollars(q0.pnl_usd, 2) + ' to ' + signedDollars(q1.pnl_usd, 2) + ' (per filled share, ' +
-        signedDollars(pps0, 4) + ' to ' + signedDollars(pps1, 4) + '). A slower strategy leaves stale quotes in the book and incoming orders pick them off. Across all eight strategy and stock pairs the queue-aware fill rate was higher at 10 ms than at zero in all eight, and profit per filled share was lower in six; the two exceptions are COLB, where a few cents of price move at the close decide the sign.';
+      var F = C.latencyFacts(S.runs, 10000000);
+      var nameOf = function (id) { return strategies.filter(function (s) { return s[0] === id; })[0][1]; };
+      var exceptions = F.perShareExceptions.map(function (e) { return nameOf(e.strategy) + ' on ' + e.symbol; }).join(' and ');
+      $('latencyText').textContent = 'Queue-aware, ' + nameOf(st.strategy) + ' on ' + st.symbol + ': from zero latency to 10 ms the fill rate goes from ' +
+        pct(q0.fill_rate) + ' to ' + pct(q1.fill_rate) + ', filled shares from ' + C.thousands(q0.filled_shares) + ' to ' + C.thousands(q1.filled_shares) +
+        ', and P&L from ' + signedDollars(q0.pnl_usd, 2) + ' to ' + signedDollars(q1.pnl_usd, 2) + ' (per filled share, ' + signedDollars(pps0, 4) + ' to ' + signedDollars(pps1, 4) + '). ' +
+        'Across the ' + F.pairs + ' strategy and stock pairs the fill rate was higher at 10 ms in ' + F.rateUp + ', but filled shares were lower in ' + F.filledDown +
+        ': the rate rises mostly because a slower strategy sends fewer orders (shares quoted fell in ' + F.acceptedDown + '). Fills from a real order arriving at our price rose in ' +
+        F.crossUp + ' and fills from real trades fell in ' + F.execDown + '. One reading that fits these counts, not tested on its own: a slower strategy leaves stale quotes in the book and incoming orders pick them off. ' +
+        'Profit per filled share was lower in ' + F.perShareDown + ' of ' + F.pairs + (exceptions ? '; the exceptions are ' + exceptions + ', where the inventory still held at 15:55 decides the sign.' : '.');
 
       // Markouts at latency 0.
       var hs = S.horizons_ns;
@@ -348,10 +355,14 @@
         ariaLabel: 'Midpoint move after a fill, against horizon, for ' + st.symbol,
         series: [{ name: 'Naive', cssColor: 'var(--naive)', values: mo('naive'), dash: '6 5' }, { name: 'Queue-aware', cssColor: 'var(--queue)', values: mo('queue_aware') }]
       });
-      var qm = mo('queue_aware');
       function cents(v) { return (v < 0 ? MINUS : '') + Math.abs(v).toFixed(2); }
-      $('markoutText').textContent = 'Horizon zero compares the midpoint just after the message that filled us with the midpoint just before it. It is negative in all 80 runs, so the price has already moved against a fill at the instant it happens. Part of that is mechanical: a trade that takes the last shares at our price moves the quote. For ' +
-        st.symbol + ' (queue-aware) the move is ' + cents(qm[0]) + ' cents per share at once and ' + cents(qm[4]) + ' after one second.';
+      var sp = S.split.filter(function (x) { return x.strategy === st.strategy && x.symbol === st.symbol && x.model === 'queue_aware' && x.latency_ns === 0 && x.trigger_class === 'all'; })[0];
+      var SF = C.splitFacts(S.split);
+      $('markoutText').textContent = 'Horizon zero compares the midpoint just before the message that filled us with the midpoint after every message in that same nanosecond. ' +
+        'That is the fill event itself, not other traders reacting to it, and much of it is mechanical: the trade that filled us also took the last shares at our price, or the order that would have traded with us still shows in the real book as the new best price. For ' +
+        st.symbol + ' (queue-aware) the midpoint moves ' + cents(sp.h0_cents) + ' cents per share at horizon zero, ' + cents(sp.trigger_cents) + ' of it from the filling message alone, and a further ' +
+        cents(sp.drift_1s_cents) + ' over the next second. Across the ' + SF.cells + ' queue-aware cells the filling message alone is ' + Math.round(SF.minShare * 100) + '% to ' + Math.round(SF.maxShare * 100) +
+        '% of the horizon-zero move. The move after the event has no mechanical part, and it is against the fill in ' + SF.driftNeg + ' of ' + SF.runs + ' runs: that is the adverse selection these data show most cleanly.';
     }
     draw();
   }

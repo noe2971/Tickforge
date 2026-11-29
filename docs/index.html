@@ -116,7 +116,7 @@
   </div>
 
   <div class="finding">
-    <h3>Slower systems fill more and earn less per fill</h3>
+    <h3>Slower systems fill a larger share of their quotes, and usually earn less per fill</h3>
     <p id="latencyText"></p>
     <div class="controls" id="symControls" role="group" aria-label="Stock"></div>
     <div class="pair">
@@ -127,7 +127,7 @@
   </div>
 
   <div class="finding">
-    <h3>Fills are adversely selected from the first moment</h3>
+    <h3>Part of the instant move is mechanical; the price keeps moving against the fill afterwards</h3>
     <p id="markoutText"></p>
     <div class="pair single">
       <figure><figcaption>Midpoint move after a fill, in cents per share (negative = against us), latency 0</figcaption><div id="chartMarkout"></div></figure>
@@ -140,7 +140,7 @@
   <ol class="steps">
     <li><strong>Rebuild the real book.</strong> Every message of the day's Nasdaq TotalView-ITCH 5.0 feed is applied to an order book written for speed: 14.9 million book messages per second, with zero heap allocations while replaying.</li>
     <li><strong>Place a shadow order.</strong> It never changes the real messages. It takes a place in the queue at its price: behind every real order that was already there, ahead of any that arrive later.</li>
-    <li><strong>Fill it only when volume reaches it.</strong> A real trade fills the shadow order only after the shares ahead of it have traded or been cancelled. The naive model skips this and fills the whole order the first time anyone trades at its price.</li>
+    <li><strong>Fill it only when volume reaches it.</strong> A real trade fills the shadow order only after the shares ahead of it have traded or been cancelled. A real order arriving on the other side at its price also fills it, on the assumption that the order would have traded with ours. The naive model skips the queue and fills the whole order the first time anyone trades at its price.</li>
     <li><strong>Delay everything.</strong> Orders reach the exchange after a configurable latency, and a real message stamped at the same instant always wins. The strategy only sees messages delivered to it, so it can never act on the future.</li>
   </ol>
   <p class="links"><a href="https://github.com/noe2971/tickforge/blob/main/README.md">README</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Two-page write-up</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/simulator_design.md">Simulator design</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/order_book_design.md">Order book design</a> <a href="https://github.com/noe2971/tickforge/blob/main/results/mm_study/report.md">Full study report</a></p>
@@ -149,7 +149,7 @@
 
 <footer class="foot">
   <div class="wrap">
-    <p><strong>Read these numbers with care.</strong> One trading day, four stocks. Simulated orders never move the market. Hidden liquidity is not modelled. Fees are an assumption: a $0.0030 taker fee and a $0.0020 maker rebate. The replay above is one four-minute window picked by a fixed rule before any simulation ran; it illustrates the mechanics and is not evidence of an edge. Full list of limitations in the <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">write-up</a>.</p>
+    <p><strong>Read these numbers with care.</strong> One trading day, four stocks. Simulated orders never move the market. Hidden liquidity is not modelled. A real order arriving at our price is assumed to trade with us; a post-only order would not. Fees are an assumption: a $0.0030 taker fee and a $0.0020 maker rebate, with no regulatory or clearing fees. The replay above is one four-minute window picked by a fixed rule before any simulation ran; it illustrates the mechanics and is not evidence of an edge. Full list of limitations in the <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">write-up</a>.</p>
   </div>
 </footer>
 

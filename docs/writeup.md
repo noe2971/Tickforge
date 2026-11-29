@@ -8,8 +8,8 @@ A common backtest shortcut treats a limit order as filled whenever the market tr
 
 1. **Neither strategy was profitable on this day.** Net P&L was negative in 59 of 80 runs, and in 72 of 80 before the assumed maker rebate.
 2. **The naive model overstates fill rates in every case**: its fill rate was higher than the queue-aware one in 40 of 40 pairs of runs. Its P&L was higher in 33 pairs and lower in 7, so it **misstates P&L in both directions**.
-3. **Fills suffer immediate adverse selection.** The midpoint moved against the fill at horizon zero in all 80 runs.
-4. **Higher latency raises fill rates while lowering profit per filled share**, in 6 of the 8 queue-aware strategy and stock pairs.
+3. **Fills are adversely selected, but most of the instant move is mechanical.** The midpoint moved against the fill at horizon zero in all 80 runs; the message that filled us is 40% to 93% of that move on its own (queue-aware, zero latency). After the event the price kept moving against the fill in all 80 runs.
+4. **Higher latency raises the fill rate, mostly by quoting less, and lowers profit per filled share** in 6 of the 8 queue-aware strategy and stock pairs. Filled shares themselves fell in 5 of 8.
 
 ## Setup
 
@@ -39,9 +39,24 @@ At zero latency the queue-aware P&L was negative in 7 of 8 strategy and stock ce
 
 Latency 0. Fill rate is filled shares over shares of accepted orders. Over all 40 pairs (all latencies) the naive model also filled at least as many shares as the queue-aware one every time. Naive minus queue-aware P&L was positive in 33 pairs and negative in 7; at zero latency it was positive in 5 of 8 cells. The sign is not a fixed bias because the naive model inflates two things at once: the profit per share it assumes and the *volume*. For the symmetric quoter on AAPL the profit per share is negative even under the naive model (-$0.00245 on 3,689,300 shares, against -$0.00456 on 1,447,104 queue-aware), so more invented volume made the naive loss larger: -$9,025.90 against -$6,593.82. That reading fits the numbers; the study did not test it separately.
 
-### 3. Adverse selection starts at the fill
+### 3. Adverse selection: the instant move is mostly mechanical, the move after it is not
 
-The midpoint markout compares the midpoint after a fill with the midpoint just before the message that caused it. It was negative at horizon zero in all 80 runs and at 1 s in all 80. Measured against our fill price instead, the 1 s markout was negative in 77 of 80 runs: the price had moved against the fill by more than the half-spread earned. Part of the horizon-zero move is mechanical, because a trade that takes the last shares at our price moves the quote; these data do not separate that from information-driven adverse selection. The curves for every strategy, stock and latency are in [`markouts.csv`](../results/mm_study/markouts.csv) and [`markout_curves.png`](../results/mm_study/markout_curves.png).
+The midpoint markout compares the midpoint after a fill with the midpoint just before the message that caused it. It was negative at horizon zero in all 80 runs and at 1 s in all 80. Measured against our fill price instead, the 1 s markout was negative in 77 of 80 runs: the price had moved against the fill by more than the half-spread earned.
+
+Horizon zero covers only the nanosecond of the fill, so it is the fill event itself, not other traders reacting. To see how much of it is mechanical, the simulator also records the midpoint right after the filling message alone (PROGRESS.md, Rule S, fixed before the run; trial 2 rerun byte for byte). Per fill, the horizon-zero markout H0 splits into T, the filling message's own effect, and R, the rest of the same nanosecond; D is the move from horizon zero to 1 s. Queue-aware, zero latency, cents per share:
+
+| Strategy | Stock | H0 | T (filling message) | T / H0 | D (after, to 1 s) |
+|---|---|---:|---:|---:|---:|
+| Symmetric | AAPL | -0.477 | -0.368 | 0.77 | -0.673 |
+| Symmetric | MSFT | -0.360 | -0.199 | 0.55 | -0.415 |
+| Symmetric | INTC | -0.352 | -0.141 | 0.40 | -0.461 |
+| Symmetric | COLB | -0.775 | -0.653 | 0.84 | -0.794 |
+| Avellaneda-Stoikov | AAPL | -0.506 | -0.424 | 0.84 | -0.492 |
+| Avellaneda-Stoikov | MSFT | -0.411 | -0.309 | 0.75 | -0.148 |
+| Avellaneda-Stoikov | INTC | -0.376 | -0.220 | 0.58 | -0.298 |
+| Avellaneda-Stoikov | COLB | -0.959 | -0.893 | 0.93 | -0.882 |
+
+T is mechanical. After an execution it is non-zero only when that trade took the last shares at the best price on our side. After a real order arrives at our price, the order that in reality would have traded with us still shows in the real feed as the new best price on the other side. For those crossing-add fills T was all of H0, and the midpoint then moved back toward us in 7 of 8 cells, which fits an artifact that fades. D contains no part of the fill event. It was negative in all 80 runs, so the price does keep moving against these fills: that is the adverse selection the data show most cleanly. Pooled over the queue-aware runs, 55% of the 1 s markout happens at the fill and 45% after it. Every latency and horizon is in [`markout_decomposition.csv`](../results/mm_study/markout_decomposition.csv); the curves are in [`markouts.csv`](../results/mm_study/markouts.csv) and [`markout_curves.png`](../results/mm_study/markout_curves.png).
 
 ### 4. Latency raises fill rates and lowers profit per filled share
 
@@ -58,15 +73,17 @@ Queue-aware, zero latency against 10 ms:
 | Avellaneda-Stoikov | INTC | 33.77% | 36.83% | -0.00060 | -0.00125 |
 | Avellaneda-Stoikov | COLB | 2.25% | 2.86% | 0.00421 | 0.00641 |
 
-The fill rate rose in all 8 cells and profit per filled share fell in 6; the two exceptions are COLB, whose P&L is a few tens of dollars (see limitations). The details table in the report shows the mechanism for the symmetric quoter on MSFT: fills triggered by a real execution fell as latency grew, while fills from a real order arriving on the other side at our price rose from 357 to 7,252 (zero latency to 1 ms), and the half-spread captured per share fell from 0.527 to 0.239 cents. This fits a reading in which a slower strategy leaves stale quotes in the book that incoming orders pick off; it is a reading of those counts, not a separate test.
+The fill rate rose in all 8 cells and profit per filled share fell in 6; the two exceptions are COLB, whose P&L is set mostly by its end-of-day inventory (see limitations). The higher fill rate is mostly a smaller denominator: filled shares fell in 5 of the 8 cells, while shares quoted fell in 7, because a slower strategy sends fewer orders. Fills from a real order arriving at our price rose in all 8 and fills from real trades fell in 7. The details table in the report shows this for the symmetric quoter on MSFT: fills triggered by a real execution fell as latency grew, while fills from a real order arriving on the other side at our price rose from 357 to 7,252 (zero latency to 1 ms), and the half-spread captured per share fell from 0.527 to 0.239 cents. This fits a reading in which a slower strategy leaves stale quotes in the book that incoming orders pick off; it is a reading of those counts, not a separate test.
 
 ## Limitations
 
 - **One day.** Everything is 30 January 2019. There are no significance tests, and one day cannot separate an edge from noise; no claim here goes beyond these runs.
 - **Fee assumption.** Fees are an assumption. The taker fee of $0.0030 per share is the Reg NMS cap on access fees. The maker rebate of $0.0020 per share is an assumed middle value: Nasdaq's 2019 rebates depended on a member's volume tier, and the exact base tier was not verified. The strategies only post, so in practice only the rebate matters. Every run reports P&L before fees, so any rebate can be applied by hand.
-- **COLB is decided by end-of-day inventory.** Its P&Ls are tens of dollars, and every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set the sign. COLB results should not be read as an edge.
+- **COLB is decided by end-of-day inventory.** Its 20 runs range from -$218.10 to +$129.80, and every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set the sign. COLB results should not be read as an edge.
 - **The inventory limit leaks.** The 500-share limit is checked against the position reported to the strategy, so fills in flight can pass it: 20 of the 40 queue-aware runs went past 500, up to 590 (naive: none), including at zero latency, where a fill and the replacement order sized from the old position reach the exchange at the same nanosecond.
 - **No hidden liquidity.** Non-displayed orders cannot be queued, and hidden trades and crosses never fill a queue-aware order.
+- **A real order arriving at our price is assumed to trade with us.** A post-only order would have been rejected or repriced instead, so these fills are an upper bound. They are 2.3% to 48.8% of queue-aware fills and a larger share at 10 ms than at zero latency in all 8 pairs, so the latency result leans on this assumption.
+- **Fees.** Regulatory fees on sales (SEC Section 31, FINRA TAF) and clearing costs are not modelled; they could only lower P&L.
 - **Our orders do not affect the market.** A real order behind our filled shadow order still trades exactly as in the feed.
 - **Strategies are simple and untuned.** Parameters were fixed before the run and not changed after it.
 

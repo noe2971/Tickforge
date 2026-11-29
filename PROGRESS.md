@@ -1237,6 +1237,23 @@ fill event's immediate impact, none of it other traders reacting; the message th
 93% of it on its own. The part that is adverse selection after the event is D: negative in all 80 runs,
 -0.148 to -0.882 cents per share at 1 s in the queue-aware latency-0 runs.
 
+### README, write-up and viewer corrected (trial 2 claims; no number changed)
+- Adverse-selection claims now say what the split shows (README, write-up section 3, viewer heading and
+  text). The latency claims now say the fill *rate* rose mostly because fewer shares were quoted, give the
+  filled-share and trigger counts, and call the stale-quote mechanism a reading. COLB's range is given
+  (-$218.10 to +$129.80) instead of "a few tens of dollars". New limitations: crossing-add fills are an
+  upper bound; regulatory and clearing fees are not modelled. Zero latency is called a bound.
+- Benchmarks (README only): rows say the per-message time includes framing and decoding; the latency table
+  shows `<41.7` instead of `0.0` and adds each call's measured mean (from `results/benchmarks.md`).
+- **Rule R amendment** (made before the exporter was rerun): `docs/data/study.js` now also copies, unchanged,
+  `markout_decomposition.csv` (class `all` at every latency, every class at latency 0) and three `runs.csv`
+  columns (accepted shares, fills by execution and by crossing add). The viewer computes every count its
+  text quotes from these (`TFCore.latencyFacts`, `TFCore.splitFacts`), so the text cannot drift from
+  `results/`. Tests: 3 new Node tests (18 pass) check the counts on hand-built data and on the committed
+  export; 2 new Python tests (10 pass) check the new fields against the CSVs.
+- CI: `actions/checkout@v5`, `actions/setup-node@v5` and `astral-sh/setup-uv@v7`, the first versions of each
+  that run on Node 24 (`setup-uv@v6` still declares Node 20), to clear the Node 20 deprecation warning.
+
 ## Open questions
 
 - Target platform/toolchain versions to pin in CI (currently using whatever

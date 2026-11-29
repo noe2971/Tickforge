@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Copies the Step 4 study numbers the viewer charts need into docs/data/study.js.
+"""Copies the Step 4 study numbers the viewer needs into docs/data/study.js.
 
-Reads only results/mm_study/{latency_curve,invented_profit,markouts}.csv and writes
-their values unchanged (numbers parsed, never recomputed or rounded), so every chart
-on the page can be traced to a CSV in results/. See PROGRESS.md, Rule R.
+Reads only results/mm_study/{latency_curve,invented_profit,markouts,runs,
+markout_decomposition}.csv (trial 2) and writes their values unchanged (numbers parsed,
+never recomputed or rounded), so every chart and every count in the page's text can be
+traced to a CSV in results/. See PROGRESS.md, Rule R and its audit amendment.
 
     python3 tools/export_viewer_data.py            # from the repository root
 """
@@ -29,13 +30,29 @@ def num(text):
 
 
 def build():
-    runs = [
-        {
+    key = lambda r: (r["strategy"], r["symbol"], r["fill_model"], r["latency_ns"])
+    detail = {key(r): r for r in rows("runs.csv")}
+    runs = []
+    for r in rows("latency_curve.csv"):
+        d = detail[key(r)]
+        runs.append({
             "strategy": r["strategy"], "symbol": r["symbol"], "model": r["fill_model"],
             "latency_ns": int(r["latency_ns"]), "pnl_usd": num(r["pnl_usd"]), "fill_rate": num(r["fill_rate"]),
             "fills": int(r["fills"]), "filled_shares": int(r["filled_shares"]),
+            "accepted_shares": int(d["accepted_shares"]),
+            "fills_by_exec": int(d["fills_by_exec_E"]) + int(d["fills_by_exec_C"]),
+            "fills_by_crossing_add": int(d["fills_by_crossing_add"]),
+        })
+    split = [
+        {
+            "strategy": r["strategy"], "symbol": r["symbol"], "model": r["fill_model"],
+            "latency_ns": int(r["latency_ns"]), "trigger_class": r["trigger_class"], "fills": int(r["fills"]),
+            "h0_cents": num(r["h0_cents"]), "trigger_cents": num(r["trigger_cents"]),
+            "same_ns_cents": num(r["same_ns_cents"]), "drift_1s_cents": num(r["drift_cents_1000000000ns"]),
+            "trigger_share": num(r["trigger_share_of_h0"]),
         }
-        for r in rows("latency_curve.csv")
+        for r in rows("markout_decomposition.csv")
+        if int(r["fills"]) > 0 and (r["trigger_class"] == "all" or int(r["latency_ns"]) == 0)
     ]
     invented = [
         {
@@ -55,10 +72,11 @@ def build():
         if int(r["latency_ns"]) == 0  # the curves are shown at latency 0
     ]
     return {
-        "source": "results/mm_study/latency_curve.csv, invented_profit.csv, markouts.csv (latency 0 rows)",
+        "source": "results/mm_study/ (trial 2): latency_curve.csv, invented_profit.csv, markouts.csv (latency 0 rows), "
+                  "runs.csv (accepted shares, fill triggers), markout_decomposition.csv (class all, and every class at latency 0)",
         "latencies_ns": sorted({r["latency_ns"] for r in runs}),
         "horizons_ns": sorted({m["horizon_ns"] for m in markouts}),
-        "runs": runs, "invented": invented, "markouts": markouts,
+        "runs": runs, "invented": invented, "markouts": markouts, "split": split,
     }
 
 

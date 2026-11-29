@@ -63,6 +63,33 @@ def test_study_markouts_equal_csv_rows_at_latency_zero():
         assert got["vs_fill_cents"] == float(row["markout_vs_fill_cents"])
 
 
+def test_study_run_details_equal_runs_csv():
+    study = load_js("study.js", "TICKFORGE_STUDY")
+    src = {(r["strategy"], r["symbol"], r["fill_model"], int(r["latency_ns"])): r for r in csv_rows("runs.csv")}
+    for got in study["runs"]:
+        row = src[(got["strategy"], got["symbol"], got["model"], got["latency_ns"])]
+        assert got["accepted_shares"] == int(row["accepted_shares"])
+        assert got["fills_by_exec"] == int(row["fills_by_exec_E"]) + int(row["fills_by_exec_C"])
+        assert got["fills_by_crossing_add"] == int(row["fills_by_crossing_add"])
+
+
+def test_study_split_equals_markout_decomposition_csv():
+    study = load_js("study.js", "TICKFORGE_STUDY")
+    src = [r for r in csv_rows("markout_decomposition.csv")
+           if int(r["fills"]) > 0 and (r["trigger_class"] == "all" or int(r["latency_ns"]) == 0)]
+    assert len(study["split"]) == len(src)
+    assert sum(1 for s in study["split"] if s["trigger_class"] == "all") == 80
+    for got, row in zip(study["split"], src):
+        assert (got["strategy"], got["symbol"], got["model"]) == (row["strategy"], row["symbol"], row["fill_model"])
+        assert got["latency_ns"] == int(row["latency_ns"]) and got["trigger_class"] == row["trigger_class"]
+        assert got["fills"] == int(row["fills"])
+        assert got["h0_cents"] == float(row["h0_cents"])
+        assert got["trigger_cents"] == float(row["trigger_cents"])
+        assert got["same_ns_cents"] == float(row["same_ns_cents"])
+        assert got["drift_1s_cents"] == float(row["drift_cents_1000000000ns"])
+        assert got["trigger_share"] == float(row["trigger_share_of_h0"])
+
+
 def test_study_exporter_is_reproducible():
     before = (DATA / "study.js").read_text()
     subprocess.run([sys.executable, str(ROOT / "tools" / "export_viewer_data.py")], check=True, capture_output=True)

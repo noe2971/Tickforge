@@ -187,3 +187,46 @@ test('the committed replay: every fill has a frame at exactly its time', () => {
     assert.ok(f.qty > 0 && f.price > 0);
   });
 });
+
+// ---- Study facts quoted in the results text (computed, never typed in) -------------------
+
+test('latencyFacts compares each queue-aware pair at latency 0 and the given latency', () => {
+  const r = (strategy, latency_ns, o) => Object.assign({ strategy, symbol: 'X', model: 'queue_aware', latency_ns }, o);
+  const runs = [
+    r('a', 0, { fill_rate: 0.1, filled_shares: 100, accepted_shares: 1000, fills_by_crossing_add: 1, fills_by_exec: 9, pnl_usd: 10 }),
+    r('a', 5, { fill_rate: 0.2, filled_shares: 80, accepted_shares: 400, fills_by_crossing_add: 4, fills_by_exec: 4, pnl_usd: 4 }),
+    r('b', 0, { fill_rate: 0.3, filled_shares: 100, accepted_shares: 300, fills_by_crossing_add: 2, fills_by_exec: 8, pnl_usd: -10 }),
+    r('b', 5, { fill_rate: 0.2, filled_shares: 120, accepted_shares: 600, fills_by_crossing_add: 1, fills_by_exec: 9, pnl_usd: 6 }),
+    Object.assign(r('a', 5, {}), { model: 'naive', fill_rate: 9 })  // ignored: naive
+  ];
+  const f = C.latencyFacts(runs, 5);
+  assert.deepEqual(
+    [f.pairs, f.rateUp, f.filledDown, f.acceptedDown, f.crossUp, f.execDown, f.perShareDown],
+    [2, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(f.perShareExceptions, [{ strategy: 'b', symbol: 'X' }]);
+});
+
+test('the committed study: the latency counts in the page text', () => {
+  const S = loadData('study.js', 'TICKFORGE_STUDY');
+  const f = C.latencyFacts(S.runs, 10000000);
+  assert.equal(f.pairs, 8);
+  assert.equal(f.rateUp, 8, 'fill rate higher at 10 ms in all 8');
+  assert.equal(f.filledDown, 5, 'but filled shares lower in 5');
+  assert.equal(f.acceptedDown, 7, 'because fewer shares were quoted in 7');
+  assert.equal(f.crossUp, 8);
+  assert.equal(f.execDown, 7);
+  assert.equal(f.perShareDown, 6);
+  assert.deepEqual(f.perShareExceptions.map(e => e.symbol), ['COLB', 'COLB']);
+});
+
+test('the committed study: the horizon-0 split counts in the page text', () => {
+  const S = loadData('study.js', 'TICKFORGE_STUDY');
+  const f = C.splitFacts(S.split);
+  assert.equal(f.cells, 8);
+  assert.equal(f.minShare, 0.4013);
+  assert.equal(f.maxShare, 0.9315);
+  assert.equal(f.runs, 80);
+  assert.equal(f.driftNeg, 80, 'the drift after the event is against the fill in every run');
+  assert.equal(f.crossCells, 8);
+  assert.equal(f.crossBack, 7);
+});
