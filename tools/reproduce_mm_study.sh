@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Reruns a logged trial of the Step 4 study (PROGRESS.md, Rules S and V) into a
 # scratch folder, without touching the trials log, and checks that every CSV it
-# writes equals the committed one byte for byte. Only if all of them match is
-# the rerun's markout_decomposition.csv (Rule S) copied next to the committed
-# results. Writes <trial folder>/reproduction_log.txt either way.
+# writes equals the committed one byte for byte (the five study CSVs, plus
+# markout_decomposition.csv when the trial folder already has one). Only if all
+# of them match is the rerun's markout_decomposition.csv (Rule S) copied next to
+# the committed results. Writes <trial folder>/reproduction_log.txt either way.
 #
 #   tools/reproduce_mm_study.sh <trial_number>
 #
@@ -39,14 +40,17 @@ status=0
     echo "commit: $commit"
     echo "start: $start_time  $start_state  ($start_detail)"
     echo "end:   $end_time  $end_state  ($end_detail)"
-    for f in runs.csv markouts.csv headline_latency0.csv invented_profit.csv latency_curve.csv; do
+    files=(runs.csv markouts.csv headline_latency0.csv invented_profit.csv latency_curve.csv)
+    # A folder that already has the Rule S split (trials 3 on) is checked on it too.
+    [[ -f "$committed/markout_decomposition.csv" ]] && files+=(markout_decomposition.csv)
+    for f in "${files[@]}"; do
         if cmp -s "$scratch/$f" "$committed/$f"; then echo "$f: identical to $committed/$f"; else echo "$f: DIFFERS from $committed/$f"; fi
     done
 } > "$scratch/reproduction_log.txt"
 grep -q "DIFFERS" "$scratch/reproduction_log.txt" && status=1
 if (( status == 0 )); then
     cp "$scratch/markout_decomposition.csv" "$committed/markout_decomposition.csv"
-    echo "all five CSVs identical: copied markout_decomposition.csv to $committed/" >> "$scratch/reproduction_log.txt"
+    echo "all compared CSVs identical: copied markout_decomposition.csv to $committed/" >> "$scratch/reproduction_log.txt"
 else
     echo "a CSV differs: markout_decomposition.csv NOT copied (Rule S)" >> "$scratch/reproduction_log.txt"
 fi

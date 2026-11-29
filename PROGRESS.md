@@ -1301,6 +1301,22 @@ Measured after the run (descriptive):
 - Presentation (Rule V): trial 2 stays the pre-registered headline in the README and the viewer; trials 3 and
   4 are reported next to it, with every headline claim re-checked on each.
 
+## 2026-11-29 — Headline moved to trial 4 (amends Rule V and Rule R)
+
+Decision by the project owner, made **after** trial 4's results had been seen, and recorded here so it is not
+mistaken for a pre-registered choice. Why: trial 4 is the only run that implements the locked rules as
+written (Rule O's rounding) and keeps the inventory limit (Rule T); trial 2 broke both. The reason is
+correctness, not the numbers: trial 4 is worse for Avellaneda-Stoikov's volume and leaves net P&L negative in
+more runs (65 of 80, against 59).
+- README, write-up and viewer now lead with trial 4 (`results/mm_study/trial_4/`). Trial 2 is shown as the
+  original pre-registered run, its two bugs explained, its files unchanged in `results/mm_study/`; trial 3
+  isolates the sizing fix. No trial is removed from the log or the results.
+- Rule R amendment: `docs/data/study.js` copies trial 4's CSVs (same files, same columns as before).
+- Every number moved into the headline is re-read from trial 4's CSVs; every count the viewer quotes is
+  computed from `study.js`, and the tests assert trial 4's values.
+- Check before the switch: `tools/reproduce_mm_study.sh 4` (no time measured, so no mains needed, Rule S),
+  which now also compares `markout_decomposition.csv` when the trial folder already has one.
+
 ## Open questions
 
 - Target platform/toolchain versions to pin in CI (currently using whatever
