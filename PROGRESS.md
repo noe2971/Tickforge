@@ -1069,6 +1069,130 @@ Claims on the page, checked against `results/mm_study/runs.csv` before being wri
   so part of it is mechanical (the trade that fills us can take the last shares at our price). This
   was not separated from true adverse selection in these data.
 
+## 2026-11-29 — Audit before publishing: findings, and rules for new runs (locked before any of them ran)
+
+A skeptical review of the whole repository (parser, books, simulator, strategies, benchmarks, viewer,
+README). This section is committed before any new code runs on data, so no new result can shape it.
+Trial 2 is not changed, relabelled or replaced: every fix below that changes a result is a new trial
+(Rule Q), and both stay in the log, the results and the README.
+
+### Findings that need new code or new runs
+1. **Inventory limit leak** (known, proposed as P3). `TwoSidedQuoter::requote_side` sizes a new order
+   or a replacement from the reported position only. The order being replaced can still fill before the
+   replacement reaches the exchange (at latency 0 this happens within one nanosecond, because real
+   messages win ties), and then the replacement can fill in full. Trial 2: 20 of 40 queue-aware runs went
+   past 500, up to 590. -> trial 3 (Rule T).
+2. **Rule O's rounding was not implemented as written.** Rule O: "Rounding to the tick, always away from
+   the mid: bid = the nearest tick at or below". `as_quote` computes `ceil(x - 0.5)` for the bid and
+   `floor(x + 0.5)` for the ask, which is the nearest tick and moves the quote *toward* the mid about half
+   the time. Its unit test calls 9.95 "the nearest cent at or below" 9.947966. All 40 Avellaneda-Stoikov
+   runs of trial 2 used it. -> trial 4 (Rule U).
+3. **A new trial would have overwritten trial 2's files.** `tools/run_mm_study.sh` always writes to
+   `results/mm_study/` and the trials log records that fixed path; Rule Q's guard protected only the log
+   lines, not the CSVs, report or charts. -> Rule V, before any new trial runs.
+4. **Horizon-0 markout.** The README calls it "immediate adverse selection" and in the next sentence says
+   part of it is mechanical and was not separated. -> Rule S measures the split.
+
+### Findings that change wording only (no new run)
+- "Higher latency raises fill rates" holds for the metric (filled / accepted shares) in 8 of 8 pairs, but
+  queue-aware *filled shares* fell from latency 0 to 10 ms in 5 of 8 pairs. The rate rose mainly because
+  the slower strategy sent fewer orders (accepted shares fell in 7 of 8). The viewer's heading "Slower
+  systems fill more" is contradicted in 5 of 8. Fills from crossing adds rose in 8 of 8 and fills from
+  executions fell in 7 of 8 (runs.csv).
+- "COLB, where P&L is a few tens of dollars": COLB's 20 runs range from -$218.10 to $129.80.
+- The viewer states the stale-quote reading as fact; trials 1 and 2 recorded it as a reading, not a test.
+- Crossing-add fills (Rule H.2) are 2.3% to 48.8% of queue-aware fills (runs.csv) and carry most of the
+  latency effect. They assume the incoming real order would have traded with our order; a post-only order
+  would have been rejected or repriced instead. Not in the README's limitations.
+- `P` messages: the buy/sell field is `B` in all 25,188 `P` trades of the four stocks, so it does not give
+  the resting side, but `MarketEvent` documents it as the resting order's side. No strategy or result
+  reads it. Also checked: each of the four stocks has a single trading-action message (`T`, no halts),
+  and 26 non-printable `C` executions fall inside 09:35-15:55 (COLB 13, MSFT 8, INTC 5).
+- Benchmarks: the README's p50 latencies are 0 or 1 tick of the 24 MHz counter (0.0 and 41.7 ns), and
+  "66.9 ns per message" includes framing and decoding. The measured means are the better central number.
+  Regulatory fees on sales (SEC Section 31, FINRA TAF) and clearing costs are not modelled.
+- Checked and found correct: every ITCH 5.0 message layout (offsets and lengths of all 23 types); both
+  book engines; the queue model for replaces (`U` at the same or a new price, a new reference at or below
+  K), partial executions, partial cancels, `C` at a price better than the order's, late adds; the event
+  order and the no-look-ahead check; release `-O3` builds, warm-up passes and checksums/book hashes that
+  keep the benchmarked work from being optimised away; every number in the README's and the write-up's
+  tables against `results/`.
+
+### Rule S — horizon-0 markout decomposition (a measurement only)
+- For every fill the simulator also records **m1** = bid + ask of the real book right after the message
+  that triggered the fill is applied, before any other message, even one with the same timestamp. With
+  m0 = the existing "just before the trigger" mid and m2 = the existing horizon-0 mid (after every message
+  stamped at or before the fill time), per fill, side-signed, in cents per share:
+  - trigger part T = side x (m1 - m0) / 2
+  - same-nanosecond remainder R = side x (m2 - m1) / 2, so the horizon-0 markout H0 = T + R
+  - post-event drift D(h) = side x (mid at horizon h - m2) / 2, so markout(h) = H0 + D(h).
+- Population: fills whose m0, m1, m2 and every horizon's mid are two-sided; the others are counted.
+- Reported per run and per trigger class (all; execution `E`/`C`; crossing add `A`/`F`/`U`; hidden or
+  cross `P`/`Q`, which only naive fills have): fills, shares, share-weighted means of T, R, H0 and D at
+  every horizon, and T's share of H0 = sum(T x shares) / sum(H0 x shares).
+- Interpretation, fixed now. **T is mechanical.** After an execution, T is non-zero only when that
+  execution took the last displayed shares at the best price on its side: the trade that filled us also
+  cleared the level. After a crossing add, the real order that would have traded with us is shown resting
+  as the new best price on the other side, because our order is not in the real feed. **R** is the rest of
+  the same nanosecond (on Nasdaq, one incoming order's executions share a timestamp, so R is mostly that
+  order sweeping further); it is reported separately, and T + R is called the event's immediate impact.
+  **D(h)** contains no part of the fill event itself, so it is the adverse-selection measure these data
+  give most cleanly.
+- Data: (a) trial 2's grid rerun with this measurement added. Its `runs.csv`, `markouts.csv`,
+  `headline_latency0.csv`, `invented_profit.csv` and `latency_curve.csv` must equal the committed files
+  byte for byte; if any differs, no decomposition is reported for trial 2 and the difference is. Only
+  `markout_decomposition.csv` and a reproduction log are kept. (b) Trials 3 and 4 write it with their
+  results. The trial 2 rerun measures no time, so it does not need mains power; its power state is
+  recorded. Trials 3 and 4 follow Rule P.
+
+### Rule T — trial 3: quotes sized from position plus open orders (P3)
+- Everything as in trial 2 (Rules M to P, and Rule O's rounding as trial 2 ran it), except Rule N's sizes:
+  - Exposure on the buy side = reported position + the open shares, as last reported, of every buy order
+    the strategy has sent that it does not yet know to be finished (filled, fully cancelled, rejected or
+    replaced). Sell side: -reported position + the same sum over its sell orders. An order whose
+    replacement is in flight is included (it can still fill first), and so are unacknowledged orders.
+  - A new order or a replacement on a side gets size min(Q, L_inv - exposure), the exposure including the
+    order being replaced. If that is <= 0, a resting order whose price must change is cancelled instead;
+    after the cancel is reported the side is quoted again, sized then. Otherwise nothing is sent.
+  - Why this bounds inventory: every share that can still fill on a side is in its exposure until its
+    fill or its end is reported (reports arrive in exchange-time order), and no order is sent that takes
+    the exposure past L_inv. So |inventory| <= L_inv at every moment, at any latency.
+- Implemented as a quoter option; trial 2's setting stays available so trial 2 can be rerun exactly.
+
+### Rule U — trial 4: Avellaneda-Stoikov rounding as Rule O states it
+- Everything as in trial 3, except bid = the largest whole tick <= r - delta/2 and ask = the smallest
+  whole tick >= r + delta/2. A value within 1e-9 of a whole tick (floating-point error from dividing by
+  $0.01) counts as that tick. The post-only clamps and the rest of Rule O are unchanged.
+- The symmetric quoter does not round, so its 40 runs must equal trial 3's (checked, all columns but the
+  trial and configuration ids).
+
+### Rule V — results of each trial in their own folder
+- Trial 2 stays in `results/mm_study/`, where every link points. Trial n >= 3 goes to
+  `results/mm_study/trial_<n>/`.
+- `mm_study` refuses a trial number missing from its trial table (so a trial's settings are in code, and
+  here, before it runs), one already in the log, and an output folder that already holds a `runs.csv`.
+  Each log line records its folder and the trial's sizing and rounding rules.
+- `mm_study --reproduce` reruns a logged trial into a scratch folder and writes nothing to the log;
+  `tools/reproduce_mm_study.sh` compares the rerun's CSVs with the committed ones.
+- The README and the viewer keep trial 2 as the pre-registered headline and report trials 3 and 4 next to
+  it, with every headline claim re-checked on each. No trial replaces another.
+
+### Hypotheses (written before running)
+- S1. The trigger part T is negative in every queue-aware run at latency 0 (trial 2).
+- S2. T is more than half of H0 in every queue-aware run at latency 0 (trial 2).
+- S3. The post-event drift D(1 s) is negative in all 80 runs of trial 2.
+- S4. In every queue-aware run at latency 0 with fills of both kinds, T's share of H0 is larger for
+  crossing-add fills than for execution fills (trial 2).
+- T1. Maximum |inventory| <= 500 in all 80 runs of trial 3 (by construction; a run above 500 is a bug and
+  is reported, not re-run under the same number).
+- T2. Trial 2's headline findings hold in trial 3: naive fill rate above queue-aware in 40 of 40 pairs; net
+  P&L negative in at least 41 of 80 runs; mid markout negative at horizon 0 and at 1 s in all 80 runs.
+- T3. In at least 6 of the 8 latency-0 strategy and stock cells, the change in queue-aware P&L from trial 2
+  to trial 3 is smaller in size than trial 2's naive-minus-queue-aware P&L in that cell.
+- U1. Trial 4's 40 symmetric runs equal trial 3's.
+- U2. Trial 4's Avellaneda-Stoikov fill rate is below trial 3's in every one of the 40 A-S runs.
+- U3. The findings listed in T2 hold in trial 4.
+
 ## Open questions
 
 - Target platform/toolchain versions to pin in CI (currently using whatever
