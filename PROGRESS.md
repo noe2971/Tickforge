@@ -1193,6 +1193,50 @@ Trial 2 is not changed, relabelled or replaced: every fix below that changes a r
 - U2. Trial 4's Avellaneda-Stoikov fill rate is below trial 3's in every one of the 40 A-S runs.
 - U3. The findings listed in T2 hold in trial 4.
 
+## 2026-11-29 — Audit: trial 2 reproduced, and the horizon-0 split (Rule S)
+
+Code: commit `365d407` (8 new tests, 189 pass in release and ASan + UBSan; a planted bug that drops
+open orders from the exposure failed all three new sizing tests, then was reverted).
+
+`tools/reproduce_mm_study.sh 2` at `365d407` (on battery: allowed by Rule S, no time measured; recorded
+in `results/mm_study/reproduction_log.txt`): `runs.csv`, `markouts.csv`, `headline_latency0.csv`,
+`invented_profit.csv` and `latency_curve.csv` are **byte-identical** to the committed trial 2 files, so the
+new measurement and options change nothing in trial 2. `results/mm_study/markout_decomposition.csv` kept.
+All 965,033 fills of the 80 runs had two-sided mids at every point (0 excluded), and the split's H0 equals
+`runs.csv`'s horizon-0 markout in every run.
+
+Queue-aware, latency 0, cents per share (T = trigger message alone, R = rest of the nanosecond, D = after):
+
+| Strategy | Stock | H0 | T | R | T / H0 | D(1 s) | Crossing adds: T / H0, D(1 s) | Executions: T / H0, D(1 s) |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| Symmetric | AAPL | -0.477 | -0.368 | -0.109 | 0.77 | -0.673 | 1.00, +0.225 | 0.67, -0.818 |
+| Symmetric | MSFT | -0.360 | -0.199 | -0.161 | 0.55 | -0.415 | 1.00, -0.294 | 0.51, -0.418 |
+| Symmetric | INTC | -0.352 | -0.141 | -0.211 | 0.40 | -0.461 | 1.00, +0.062 | 0.36, -0.481 |
+| Symmetric | COLB | -0.775 | -0.653 | -0.121 | 0.84 | -0.794 | 1.00, +0.258 | 0.76, -0.985 |
+| Avellaneda-Stoikov | AAPL | -0.506 | -0.424 | -0.081 | 0.84 | -0.492 | 1.00, +0.125 | 0.69, -0.836 |
+| Avellaneda-Stoikov | MSFT | -0.411 | -0.309 | -0.102 | 0.75 | -0.148 | 1.00, +0.305 | 0.52, -0.399 |
+| Avellaneda-Stoikov | INTC | -0.376 | -0.220 | -0.156 | 0.58 | -0.298 | 1.00, +0.236 | 0.37, -0.473 |
+| Avellaneda-Stoikov | COLB | -0.959 | -0.893 | -0.066 | 0.93 | -0.882 | 1.00, +0.826 | 0.84, -1.323 |
+
+Pooled over the 40 queue-aware runs (share-weighted): H0 -0.446, T -0.347 (78% of H0), R -0.099,
+D(1 s) -0.358, so of the -0.804 cents 1 s markout, 55% is the fill event itself and 45% comes after it.
+Naive runs pooled: H0 -0.338, T 64% of it, D(1 s) -0.462.
+
+Hypotheses (written before the run):
+- S1. "T negative in every queue-aware run at latency 0": **confirmed, 8 of 8.**
+- S2. "T more than half of H0 in every one": **refuted for symmetric INTC** (0.40); holds in 7 of 8.
+- S3. "D(1 s) negative in all 80 runs": **confirmed, 80 of 80.**
+- S4. "T's share larger for crossing adds than for executions": **confirmed, 8 of 8.** For crossing-add
+  fills R was 0 to three decimals, so T is all of H0 (an add is one message), and the mid then moved
+  back toward the fill in 7 of 8 cells (D(1 s) > 0; not symmetric MSFT). Reading, not tested: that part
+  of the crossing-add markout is the artifact Rule S describes (the order that traded with us still shows
+  in the real book), and it fades once that order trades or leaves.
+
+Answer to the audit question: at horizon 0 everything happens inside one nanosecond, so all of it is the
+fill event's immediate impact, none of it other traders reacting; the message that filled us is 40% to
+93% of it on its own. The part that is adverse selection after the event is D: negative in all 80 runs,
+-0.148 to -0.882 cents per share at 1 s in the queue-aware latency-0 runs.
+
 ## Open questions
 
 - Target platform/toolchain versions to pin in CI (currently using whatever

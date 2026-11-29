@@ -1,0 +1,10 @@
+reproduction of trial: 2
+commit: 365d407
+start: 2026-11-29T23:04:13Z  Battery Power; Low Power Mode off  (adapter none, battery 95%; discharging; 8:19 remaining)
+end:   2026-11-29T23:04:15Z  Battery Power; Low Power Mode off  (adapter none, battery 95%; discharging; 8:19 remaining)
+runs.csv: identical to results/mm_study/runs.csv
+markouts.csv: identical to results/mm_study/markouts.csv
+headline_latency0.csv: identical to results/mm_study/headline_latency0.csv
+invented_profit.csv: identical to results/mm_study/invented_profit.csv
+latency_curve.csv: identical to results/mm_study/latency_curve.csv
+all five CSVs identical: copied markout_decomposition.csv to results/mm_study/
