@@ -961,6 +961,71 @@ Proposed new trials (not run; each would get its own trial number):
   the inventory overshoot. This changes the strategy, so it is a new trial,
   not a fix to trial 2.
 
+## 2026-11-29 — Replay viewer and write-up: export rules (locked before any export ran)
+
+Written and committed before the exporter exists, so the window and the strategy
+cannot be chosen after seeing what they show. Nothing here is a new experiment
+result: the viewer is an *illustration* of mechanics already measured in Steps 3
+and 4, and every statistic it shows from a study comes from `results/`.
+
+### Rule R — what the replay export contains
+- Data: `data/01302019_AAPL_MSFT_INTC_COLB.tfc`, stock **COLB** (the Rule A stock:
+  few enough messages that the exported slice stays small, a real queue to show).
+- Window: **4 minutes**, starting on a whole minute, chosen mechanically as the
+  window with the most COLB *book messages* (`A`, `F`, `E`, `C`, `X`, `D`, `U`)
+  among all whole-minute starts from 10:00:00 to 15:26:00 ET (so the window ends
+  by 15:30:00), counted from the feed alone before any simulator run. Ties go to
+  the earliest start. The choice uses market activity only, never a strategy
+  output. It is not re-chosen if the window turns out to hold few fills, or none.
+- Strategy: `JoinBestQuoter(100, 500)` exactly as in Rule L (100-share post-only
+  orders at the best bid and ask, replaced when the best moves). Simulator
+  configuration: order latency 100 µs, market-data latency 0, default fees,
+  `start_ns` = the window start, `end_ns` = the window end. This is the
+  100 µs row of Rule L's grid; nothing was tuned.
+- Two tracks in one pass over the same real messages: **queue-aware** and
+  **naive "filled on touch"**. The real book is the same in both. The strategy
+  reacts to its fills, so the two tracks place different orders from the first
+  fill on; they are two separate simulated days of orders, not one order
+  watched twice.
+- Frames: one per real COLB message in the window, taken *after* that message
+  is applied and after every shadow action stamped before it. Plus one opening
+  frame at the window start (the book after every message stamped before it).
+  A frame is **kept** only if something a viewer can see changed: the top 6
+  levels per side, a shadow order (price, open shares, `ahead`) on either track,
+  or the message is an execution, a hidden trade `P` or a cross `Q` (the tape).
+  Messages that change nothing visible are counted in the metadata, not exported.
+  A shadow order that reaches the exchange between two real messages first
+  appears at the next frame; frames are message-driven, not clock-driven.
+- Each frame holds: time (ns after midnight), the message (type, side, price,
+  shares), top-6 bids and asks as (price, total shares), and per track the
+  resting shadow orders (id, side, price, open shares, `ahead` = real shares in
+  front of it). Fills are exported separately per track from the simulator's own
+  fill records (time, side, price, shares, trigger, maker or taker, fee).
+- Validity checks, run by the exporter and reported, never dropped:
+  1. For every exported frame whose time no other COLB message shares, the
+     exported top-6 levels must equal `top_levels_at(..., ts + 1 ns, 6,
+     Engine::reference)`, the independent engine and the independent
+     "nothing at or after T" code path of Rule F. Zero differences required.
+  2. The real book in the two tracks must be identical at every kept frame.
+  3. Per track: 0 look-ahead violations, 0 `ahead` underflows, and the queue
+     anomaly counts are reported. Every fill in the export equals a record in
+     the simulator's result (count and shares).
+  4. Frame times never go backwards.
+- Output: `docs/data/replay_colb.js` (`window.TICKFORGE_REPLAY = {...};`, so the
+  page also opens from a plain file), integers only (prices in $0.0001).
+  Size is reported as measured; the aim is well under 500 KB uncompressed.
+- Study charts: `docs/data/study.js` is produced by `tools/export_viewer_data.py`
+  from `results/mm_study/latency_curve.csv`, `invented_profit.csv`,
+  `headline_latency0.csv` and `markouts.csv` only, copying values unchanged. A
+  test compares every exported number with the CSV.
+- Claims the page and the README may make: only numbers present in `results/`
+  or in the export. The replay window is labelled as one 4-minute illustration.
+  Nothing in the replay is called evidence of an edge.
+- Testing: unit tests on hand-built streams (window picker, frame contents,
+  queue position and fill timing, naive fills earlier than queue-aware, the
+  no-future-data rule) in `tests/test_replay_export.cpp`; a Python test of the
+  committed data file's invariants; Node tests of the viewer's pure logic.
+
 ## Open questions
 
 - Target platform/toolchain versions to pin in CI (currently using whatever
