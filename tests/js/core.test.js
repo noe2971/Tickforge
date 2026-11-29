@@ -1,5 +1,5 @@
 // Tests for the viewer's pure logic (docs/js/core.js, docs/js/charts.js) on hand-built data,
-// and on the committed export (docs/data/replay_colb.js). Run: node --test tests/js
+// and on the committed export (docs/data/replay_colb.js). Run: scripts/test_viewer_js.sh
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');

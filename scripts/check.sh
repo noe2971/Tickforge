@@ -30,7 +30,7 @@ done
 # message, never silently, if the tool is missing.
 echo "== viewer: node tests"
 if command -v node > /dev/null; then
-    node --test tests/js 2>&1 | grep -E "^ℹ (tests|pass|fail)"
+    scripts/test_viewer_js.sh 2>&1 | grep -E "^ℹ (tests|pass|fail)|^✖|^error:"
 else
     echo "node not found: viewer tests NOT run"
 fi

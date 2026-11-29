@@ -69,4 +69,5 @@ jobs:
           node-version: 22
 
       - name: Viewer logic tests
-        run: node --test tests/js
+        # Explicit file list via the script: Node 22 cannot take a bare directory.
+        run: scripts/test_viewer_js.sh
