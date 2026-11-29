@@ -58,7 +58,7 @@ Correctness checks behind those numbers: 110,000,000 fuzz events with 0 mismatch
 
 ## Headline results
 
-Two market-making strategies (a symmetric quoter one tick inside the spread, and Avellaneda-Stoikov) on AAPL, MSFT, INTC and COLB, 30 January 2019, quoting 09:35 to 15:55, under both fill models and five latencies from 0 to 10 ms. That is 80 runs, all valid, all reported ([full report](results/mm_study/report.md)).
+Two market-making strategies (a symmetric quoter one tick inside the spread, and Avellaneda-Stoikov) on AAPL, MSFT, INTC and COLB, 30 January 2019, quoting 09:35 to 15:55, under both fill models and five latencies from 0 to 10 ms. That is 80 runs, all valid, all reported ([full report](results/mm_study/report.md)). These are trial 2, the pre-registered run. An audit later fixed two strategy bugs as trials 3 and 4 ([below](#corrections-after-an-audit-trials-3-and-4)). The first four findings hold in both; the latency finding holds only in part in trial 4.
 
 - **Neither strategy was profitable that day.** Net P&L was negative in 59 of 80 runs, and in 72 of 80 before the assumed maker rebate.
 - **The naive model overstates fill rates in every case**: higher than queue-aware in 40 of 40 pairs of runs.
@@ -81,6 +81,28 @@ At zero latency, which no real system has; it bounds the queue effect, and every
 
 Charts, per-latency tables and markout curves: the [interactive results](https://noe2971.github.io/tickforge/#results) and the [two-page write-up](docs/writeup.md).
 
+## Corrections after an audit: trials 3 and 4
+
+An audit before publishing found two bugs in the strategies. Each fix ran as a new trial, with its rules and hypotheses committed before it ran ([`PROGRESS.md`](PROGRESS.md), Rules T and U). Trial 2 is unchanged and stays the headline because it was pre-registered; rerunning it reproduces its CSVs byte for byte. Reports: [trial 3](results/mm_study/trial_3/report.md), [trial 4](results/mm_study/trial_4/report.md).
+
+- **Trial 3: the inventory limit holds.** Orders are now sized from the position plus every order still open on that side, including one whose replacement is in flight. Maximum |inventory| is 500 in all 80 runs (trial 2: 20 runs above 500, up to 590). Every count in the bullets above is unchanged except one (shares quoted fell in 8 of 8 pairs, not 7), and queue-aware P&L at zero latency moved by only −$47.92 to +$40.41.
+- **Trial 4: Avellaneda-Stoikov rounds the way its rule says.** The rule rounds quotes away from the midpoint. Trial 2's code rounded to the nearest cent, which moves a quote toward the midpoint about half the time. On these one-tick stocks that often put the quote at the best price instead of a tick behind it. The symmetric quoter does not round and is identical to trial 3. Avellaneda-Stoikov at zero latency, trial 3 → trial 4:
+
+| Stock | Fill rate naive | Fill rate queue-aware | P&L naive ($) | P&L queue-aware ($) |
+|---|---:|---:|---:|---:|
+| AAPL | 12.67% → 5.50% | 7.30% → 3.50% | −5,614.50 → −1,349.60 | −8,725.65 → −4,340.48 |
+| MSFT | 33.62% → 3.31% | 24.28% → 2.01% | 345.20 → −380.40 | −1,025.91 → −532.84 |
+| INTC | 47.87% → 2.10% | 33.58% → 1.67% | 214.00 → −22.20 | −348.87 → −60.97 |
+| COLB | 6.29% → 3.37% | 2.24% → 1.26% | 5.70 → 70.20 | 50.06 → 88.10 |
+
+Still true in trial 4:
+- naive fill rate above queue-aware in 40 of 40 pairs;
+- naive minus queue-aware P&L of both signs (31 positive, 9 negative);
+- midpoint markout negative at horizon zero and at one second in all 80 runs, and the drift after the event negative in all 80;
+- net P&L negative in 65 of 80 runs (70 before the rebate).
+
+What changes: from zero to 10 ms the fill rate still rose in 8 of 8 pairs and fills from a real order arriving at our price still rose in 8 of 8, but filled shares fell in only 2 of 8, fills from real trades in 5 of 8, and profit per filled share in 5 of 8. Trial 2's Avellaneda-Stoikov numbers above should be read with this table next to them.
+
 ## Limitations
 
 - **One day of data, four stocks.** There are no significance tests, and nothing here separates an edge from noise. One trading day cannot.
@@ -89,7 +111,7 @@ Charts, per-latency tables and markout curves: the [interactive results](https:/
 - **Simplified fees.** Taker fee $0.0030 per share (the Reg NMS cap), maker rebate $0.0020 per share (an assumed middle value; the exact 2019 tier was not verified). The strategies only post, so in practice only the rebate applies. Every run also reports P&L before fees. Regulatory fees on sales (SEC Section 31, FINRA TAF) and clearing costs are not modelled; they could only lower P&L.
 - **Our orders do not affect the market.** A real order behind our filled shadow order still trades exactly as in the feed.
 - **COLB's P&L is decided by end-of-day inventory.** Every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set its sign.
-- **The inventory limit leaks.** The 500-share limit is checked against the position reported to the strategy, so fills in flight can pass it: 20 of the 40 queue-aware runs went past 500 (up to 590).
+- **The inventory limit leaked in trial 2.** It was checked against the position reported to the strategy, so fills in flight could pass it: 20 of the 40 queue-aware runs went past 500 (up to 590). Fixed in trial 3 (largest |inventory| 500 in all 80 runs).
 - **The replay in the viewer is one four-minute window.** It was picked by a fixed rule (the busiest four minutes by message count) before any simulation ran. It illustrates the mechanics and is not evidence of an edge.
 
 ## Build and run
@@ -139,5 +161,4 @@ Strategies can be written in Python through pybind11 bindings (`python/`). Layou
 
 - **More days.** The same grid on many trading days, the one change that can tell an edge from noise.
 - **Flattened P&L.** Close the end-of-day inventory by crossing the spread and paying the taker fee, so stocks like COLB are not decided by the closing mark.
-- **Size orders from position plus open orders**, to stop the inventory limit leaking. This changes the strategy, so it is a new trial.
 - **Profile `FastBook`.** The 66.9 ns per message is measured; where it goes (cache misses on the id map and levels are the obvious guess) is not yet.

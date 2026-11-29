@@ -11,6 +11,15 @@ A common backtest shortcut treats a limit order as filled whenever the market tr
 3. **Fills are adversely selected, but most of the instant move is mechanical.** The midpoint moved against the fill at horizon zero in all 80 runs; the message that filled us is 40% to 93% of that move on its own (queue-aware, zero latency). After the event the price kept moving against the fill in all 80 runs.
 4. **Higher latency raises the fill rate, mostly by quoting less, and lowers profit per filled share** in 6 of the 8 queue-aware strategy and stock pairs. Filled shares themselves fell in 5 of 8.
 
+## Corrections: trials 3 and 4
+
+Everything below is trial 2, the pre-registered run, unchanged; rerunning it reproduces its CSVs byte for byte. An audit before publishing found two strategy bugs, and each fix ran as a new trial with its rules committed first ([`PROGRESS.md`](../PROGRESS.md), Rules T and U).
+- **Trial 3** sizes orders from the position plus every open order on that side, so inventory never passes 500 (trial 2 reached 590). Every count in this note holds in it, except that shares quoted fell from zero latency to 10 ms in 8 of 8 pairs, not 7.
+- **Trial 4** also rounds Avellaneda-Stoikov's quotes away from the midpoint, as its rule says; trial 2 rounded to the nearest cent. This changes that strategy a lot. Its queue-aware fill rate at zero latency falls to between 1.26% and 3.50% (trial 3: 2.24% to 33.58%), and its losses shrink with its volume. The symmetric quoter is unchanged.
+- **What holds in trial 4.** Findings 1 to 3 hold: net P&L negative in 65 of 80 runs; naive fill rate higher in 40 of 40 pairs; naive minus queue-aware P&L of both signs (31 and 9). Finding 4 holds only in part: the fill rate rose in 8 of 8 pairs, but filled shares fell in only 2 and profit per filled share in 5.
+
+The full comparison is in the [README](../README.md#corrections-after-an-audit-trials-3-and-4).
+
 ## Setup
 
 - **Data.** Nasdaq TotalView-ITCH 5.0, 30 January 2019: 368,366,634 messages. Stocks: AAPL, MSFT, INTC, and COLB (chosen by a mechanical rule from the day's message counts, about 2,000 executions, [`itch_01302019_less_liquid_selection.txt`](../results/itch_01302019_less_liquid_selection.txt)).
@@ -80,7 +89,7 @@ The fill rate rose in all 8 cells and profit per filled share fell in 6; the two
 - **One day.** Everything is 30 January 2019. There are no significance tests, and one day cannot separate an edge from noise; no claim here goes beyond these runs.
 - **Fee assumption.** Fees are an assumption. The taker fee of $0.0030 per share is the Reg NMS cap on access fees. The maker rebate of $0.0020 per share is an assumed middle value: Nasdaq's 2019 rebates depended on a member's volume tier, and the exact base tier was not verified. The strategies only post, so in practice only the rebate matters. Every run reports P&L before fees, so any rebate can be applied by hand.
 - **COLB is decided by end-of-day inventory.** Its 20 runs range from -$218.10 to +$129.80, and every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set the sign. COLB results should not be read as an edge.
-- **The inventory limit leaks.** The 500-share limit is checked against the position reported to the strategy, so fills in flight can pass it: 20 of the 40 queue-aware runs went past 500, up to 590 (naive: none), including at zero latency, where a fill and the replacement order sized from the old position reach the exchange at the same nanosecond.
+- **The inventory limit leaked in trial 2.** The 500-share limit was checked against the position reported to the strategy, so fills in flight could pass it: 20 of the 40 queue-aware runs went past 500, up to 590 (naive: none), including at zero latency, where a fill and the replacement order sized from the old position reach the exchange at the same nanosecond. Trial 3 fixes it.
 - **No hidden liquidity.** Non-displayed orders cannot be queued, and hidden trades and crosses never fill a queue-aware order.
 - **A real order arriving at our price is assumed to trade with us.** A post-only order would have been rejected or repriced instead, so these fills are an upper bound. They are 2.3% to 48.8% of queue-aware fills and a larger share at 10 ms than at zero latency in all 8 pairs, so the latency result leans on this assumption.
 - **Fees.** Regulatory fees on sales (SEC Section 31, FINRA TAF) and clearing costs are not modelled; they could only lower P&L.
