@@ -1,23 +1,99 @@
 # Tickforge
 
-A C++20 limit order book engine that replays a full day of real Nasdaq
-TotalView-ITCH 5.0 data, plus a queue-aware, latency-aware simulator for
-testing market-making strategies honestly. Python is used only for analysis
-and plots, through pybind11 bindings.
+**A C++20 order book and market-making simulator that replays real Nasdaq data and shows what "filled on touch" backtests get wrong.**
 
-## Layout
+**[Open the interactive replay](https://noe2971.github.io/tickforge/)**: four minutes of real order flow, with a simulated order's live place in the queue.
 
-- `include/tickforge/` — public headers
-- `src/` — engine implementation
-- `tests/` — GoogleTest suite (FetchContent)
-- `bench/` — Google Benchmark suite (FetchContent)
-- `python/` — pybind11 bindings, built with scikit-build-core, managed with uv
-- `tools/` — standalone CLI utilities
-- `data/` — raw/derived market data (git-ignored; see `data/README.md`)
-- `results/` — measured results (tracked; files over 5 MB are kept out)
-- `docs/` — design notes and documentation
+[![Replay viewer: a 100-share order inside the queue at its price](docs/img/viewer.png)](https://noe2971.github.io/tickforge/)
 
-## Building
+## The problem
+
+A common shortcut in backtests: if the market trades at your limit price, your order was filled. In a real exchange your order joins a queue. Every share that was resting at your price before you must trade or cancel before the exchange reaches yours. The shortcut ignores that line, so it reports fills that would never have happened.
+
+How wrong is it? Tickforge measures this against a full day of real exchange data (Nasdaq TotalView-ITCH 5.0, 30 January 2019, 368,366,634 messages). It rebuilds the exact order book, tracks where a simulated order would stand in the queue, and runs the same strategies under both fill rules. Everything is measured; nothing is estimated.
+
+## Method
+
+```mermaid
+flowchart TD
+    A["Nasdaq ITCH 5.0 feed<br/>368 million messages, one day"] --> B["Streaming parser<br/>gzip, framing, decode"]
+    B --> C["FastBook<br/>rebuilds the real order book"]
+    C --> D["Shadow orders<br/>queue place set by order reference number"]
+    S["Strategy<br/>sees only data already delivered to it"] -->|"orders, delayed by latency"| D
+    D --> E{"Fill model"}
+    E -->|"queue-aware: the shares ahead of us have traded"| F["Fill"]
+    E -->|"naive: anyone trades at our price"| F
+    F -->|"report, delayed by latency"| S
+    F --> G["Fees, P&L and markouts"]
+```
+
+- **Order book.** `FastBook` (memory pools, intrusive queues, sorted level arrays) and `ReferenceBook` (`std::map` and `std::list`, written to be obviously correct) share one interface. A differential fuzz test and a full-day lockstep replay demand identical answers from both ([design](docs/order_book_design.md)).
+- **Queue place.** Nasdaq ranks orders at a price by entry time, which the order reference number records. A shadow order takes the largest reference number published so far, so it stands behind every order already there. All 8,096,995 executions of the day hit the order with the smallest reference number at their price ([investigation](results/queue_jumps_01302019.md)).
+- **No look-ahead.** Orders reach the exchange after a configurable latency, and a real message stamped at the same nanosecond wins. The strategy only sees its own copy of the book, built from delivered messages. Tests change the future of the data and require identical decisions up to that point ([design](docs/simulator_design.md)).
+- **Rules before results.** Every experiment's rules are written into [`PROGRESS.md`](PROGRESS.md) and committed before it runs.
+
+## Benchmarks
+
+Apple M5 Pro (15 logical cores), 24 GiB, macOS 26.6.2, Apple clang 21 with `-O3`, on mains power with Low Power Mode off, recorded at the start and end of each run. Full day, 3 measured passes after a warm-up, median shown. Raw numbers and every pass: [`results/benchmarks.md`](results/benchmarks.md).
+
+| Measurement | Result |
+|---|---|
+| ITCH parse, whole 4.76 GB gzip file (zlib inflate + frame + decode) | 11.90 s, 30.95 M messages/s, 944.7 MB/s uncompressed |
+| Frame + decode alone (zlib excluded) | 199.2 M messages/s |
+| Book replay, `FastBook` | 24.29 s, 14.9 M book messages/s, **66.9 ns per message**, **0 heap allocations** |
+| Book replay, `ReferenceBook` | 91.61 s, 4.0 M book messages/s, 252.3 ns per message, 442,865,912 heap allocations |
+| **Speedup, `FastBook` over `ReferenceBook`** | **3.77x** (identical books at all 11 checkpoints) |
+
+Per-call latency, nanoseconds (clock tick 41.667 ns, so each value is accurate to one tick):
+
+| Call | `FastBook` p50 / p99 / p99.9 | `ReferenceBook` p50 / p99 / p99.9 |
+|---|---:|---:|
+| add | 41.7 / 250.0 / 416.7 | 166.7 / 750.0 / 1,041.7 |
+| execute | 41.7 / 416.7 / 541.7 | 166.7 / 958.3 / 1,291.7 |
+| cancel | 0.0 / 250.0 / 416.7 | 41.7 / 458.3 / 583.3 |
+| delete | 41.7 / 416.7 / 625.0 | 166.7 / 958.3 / 1,250.0 |
+| replace | 83.3 / 625.0 / 833.3 | 333.3 / 1,125.0 / 1,458.3 |
+
+Correctness checks behind those numbers: 110,000,000 fuzz events with 0 mismatches between the engines (and 11,000,000 more under AddressSanitizer and UBSan); 363,118,215 real book messages replayed with 0 exceptions; 181 tests passing in release and sanitizer builds.
+
+## Headline results
+
+Two market-making strategies (a symmetric quoter one tick inside the spread, and Avellaneda-Stoikov) on AAPL, MSFT, INTC and COLB, 30 January 2019, quoting 09:35 to 15:55, under both fill models and five latencies from 0 to 10 ms. That is 80 runs, all valid, all reported ([full report](results/mm_study/report.md)).
+
+- **Neither strategy was profitable that day.** Net P&L was negative in 59 of 80 runs, and in 72 of 80 before the assumed maker rebate.
+- **The naive model overstates fill rates in every case**: higher than queue-aware in 40 of 40 pairs of runs.
+- **It misstates P&L in both directions.** Naive minus queue-aware P&L was positive in 33 pairs and negative in 7. For the symmetric quoter on AAPL, which loses money per share even under the naive model, the extra volume the naive model invents makes its loss larger (-$9,025.90 against -$6,593.82).
+- **Fills suffer immediate adverse selection.** The midpoint move against a fill is negative at horizon zero and again after one second in all 80 runs. Part of the horizon-zero move is mechanical, and these data do not separate that from true adverse selection.
+- **Higher latency raises fill rates and lowers profit per fill.** Going from zero latency to 10 ms, the queue-aware fill rate rose in all 8 strategy and stock pairs and profit per filled share fell in 6 of 8. The two exceptions are COLB, where P&L is a few tens of dollars.
+
+At zero latency (P&L in dollars at 15:55; fill rate = filled shares over shares quoted):
+
+| Strategy | Stock | P&L naive | P&L queue-aware | Fill rate naive | Fill rate queue-aware |
+|---|---|---:|---:|---:|---:|
+| Symmetric | AAPL | -9,025.90 | -6,593.82 | 22.82% | 10.02% |
+| Symmetric | MSFT | -1,076.00 | -1,459.28 | 32.13% | 17.32% |
+| Symmetric | INTC | 238.00 | -266.66 | 44.99% | 27.86% |
+| Symmetric | COLB | -218.10 | -135.00 | 17.82% | 7.62% |
+| Avellaneda-Stoikov | AAPL | -5,614.50 | -8,755.09 | 12.67% | 7.32% |
+| Avellaneda-Stoikov | MSFT | 345.20 | -1,058.02 | 33.62% | 24.36% |
+| Avellaneda-Stoikov | INTC | 214.00 | -358.29 | 47.87% | 33.77% |
+| Avellaneda-Stoikov | COLB | 5.70 | 51.95 | 6.29% | 2.25% |
+
+Charts, per-latency tables and markout curves: the [interactive results](https://noe2971.github.io/tickforge/#results) and the [two-page write-up](docs/writeup.md).
+
+## Limitations
+
+- **One day of data, four stocks.** There are no significance tests, and nothing here separates an edge from noise. One trading day cannot.
+- **No hidden liquidity.** Nasdaq's non-displayed orders cannot be placed in the queue. Hidden trades (`P`) and crosses (`Q`) never fill a queue-aware order.
+- **Simplified fees.** Taker fee $0.0030 per share (the Reg NMS cap), maker rebate $0.0020 per share (an assumed middle value; the exact 2019 tier was not verified). The strategies only post, so in practice only the rebate applies. Every run also reports P&L before fees.
+- **Our orders do not affect the market.** A real order behind our filled shadow order still trades exactly as in the feed.
+- **COLB's P&L is decided by end-of-day inventory.** Every COLB run ended with 300 to 500 shares marked at the 15:55 midpoint, so a few cents of price move set its sign.
+- **The inventory limit leaks.** The 500-share limit is checked against the position reported to the strategy, so fills in flight can pass it: 20 of the 40 queue-aware runs went past 500 (up to 590).
+- **The replay in the viewer is one four-minute window.** It was picked by a fixed rule (the busiest four minutes by message count) before any simulation ran. It illustrates the mechanics and is not evidence of an edge.
+
+## Build and run
+
+Requires CMake 3.21+, a C++20 compiler and zlib. Google Test and Google Benchmark are fetched by CMake. Python tooling uses [uv](https://github.com/astral-sh/uv).
 
 ```bash
 cmake --preset release
@@ -25,35 +101,42 @@ cmake --build --preset release
 ctest --preset release
 ```
 
-Other presets: `debug`, `debug-sanitize` (AddressSanitizer + UndefinedBehaviorSanitizer).
+Other presets: `debug` and `debug-sanitize` (AddressSanitizer and UndefinedBehaviorSanitizer). `scripts/check.sh` rebuilds from clean and runs everything the commit gate runs (C++ tests in release and sanitizer builds, the viewer's Node tests and data tests).
 
-## Git hooks
+Get the data (4.76 GB, resumable download) and build the per-stock file:
 
 ```bash
-./scripts/install-hooks.sh
+tools/build_data_layer.sh
 ```
 
-Installs a `commit-msg` hook that strips AI-attribution lines from commit
-messages.
-
-## Order book engine
-
-Two engines behind one interface (`include/tickforge/book/`): `FastBook`
-(memory pools, intrusive order queues, sorted level arrays, open-addressing id
-map) and `ReferenceBook` (`std::map` + `std::list`, written for clarity). Both
-replay Nasdaq ITCH (add / execute / cancel / delete / replace) and match new
-limit and market orders with price-time priority. Why each structure was
-chosen: `docs/order_book_design.md`.
+Then:
 
 ```bash
-build/release/tools/book_fuzz                                  # differential fuzz, fast vs reference
-build/release/tools/itch_validate data/01302019.NASDAQ_ITCH50.gz   # real-day replay validation
-build/release/tools/itch_engine_diff data/01302019.NASDAQ_ITCH50.gz
+build/release/tools/itch_validate data/01302019.NASDAQ_ITCH50.gz           # replay validation of the whole day
 build/release/tools/itch_top_levels data/01302019.NASDAQ_ITCH50.gz AAPL 10:00:00 --levels 10
-tools/run_book_benchmarks.sh                                   # needs mains power
+tools/run_book_benchmarks.sh data/01302019.NASDAQ_ITCH50.gz results/itch_01302019_book_peaks.csv   # needs mains power
+tools/run_mm_study.sh 2                                                    # the 80-run study, needs mains power
 ```
 
-`itch_top_levels` prints the book as it stood just before the given time
-(nothing stamped at or after it is applied).
+Regenerate and view the replay page:
 
-See `CLAUDE.md` for project rules and `PROGRESS.md` for session notes.
+```bash
+build/release/tools/export_replay data/01302019_AAPL_MSFT_INTC_COLB.tfc COLB docs/data/replay_colb.js
+python3 tools/export_viewer_data.py
+python3 -m http.server 8000 --directory docs
+```
+
+Then open `http://localhost:8000`. The page is plain HTML, CSS and JavaScript with no build step; GitHub Pages serves the `docs/` folder.
+
+Strategies can be written in Python through pybind11 bindings (`python/`). Layout: `include/tickforge/` public headers, `src/` implementation, `tests/` GoogleTest and Node tests, `bench/` benchmarks, `tools/` command-line programs, `results/` measured results (files over 5 MB stay out), `docs/` the viewer and design notes. Project rules are in [`CLAUDE.md`](CLAUDE.md) and the session log in [`PROGRESS.md`](PROGRESS.md).
+
+```bash
+./scripts/install-hooks.sh   # optional: commit-message hook that strips attribution lines
+```
+
+## What is next
+
+- **More days.** The same grid on many trading days, the one change that can tell an edge from noise.
+- **Flattened P&L.** Close the end-of-day inventory by crossing the spread and paying the taker fee, so stocks like COLB are not decided by the closing mark.
+- **Size orders from position plus open orders**, to stop the inventory limit leaking. This changes the strategy, so it is a new trial.
+- **Profile `FastBook`.** The 66.9 ns per message is measured; where it goes (cache misses on the id map and levels are the obvious guess) is not yet.
