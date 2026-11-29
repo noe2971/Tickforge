@@ -91,7 +91,10 @@ const char* to_string(Reject) noexcept;
 struct MarketEvent {
     std::uint64_t ts = 0;  // exchange timestamp of the message
     char type = 0;         // 'A','F','E','C','X','D','U','P','Q','H'
-    Side side = Side::buy; // the resting order's side (A/F/E/C/X/D/U/P)
+    // The resting order's side for A/F/E/C/X/D/U. For P it is the message's buy/sell
+    // field as sent, which does not identify the resting side: it is 'B' (buy) in all
+    // 25,188 P trades of AAPL, MSFT, INTC and COLB on 30 Jan 2019. Q and H: buy.
+    Side side = Side::buy;
     Price price = 0;       // A/F/U: order price; E/X/D: the order's price; C: execution price; P/Q: trade price
     Qty shares = 0;        // A/F/U: order size; E/C: executed; X: cancelled; D: shares removed; P/Q: traded
     OrderId ref = 0;       // order reference (U: the original)
@@ -148,6 +151,11 @@ struct FillRecord {
     FillReport report;
     char trigger = 0;  // message type that caused it; 'T' = taking liquidity on arrival
     std::int64_t mid2_before = 0;  // bid + ask (in $0.0001) just before the trigger; 0 = no two-sided book
+    // bid + ask right after the trigger message alone is applied, before any other
+    // message (even one with the same timestamp); 0 = no two-sided book. For a fill
+    // that no real message caused (taking on arrival) it is the book at the fill.
+    // Used to split the horizon-0 markout (PROGRESS.md, Rule S); a measurement only.
+    std::int64_t mid2_trigger_after = 0;
     std::array<std::int64_t, kMaxMarkoutHorizons> mid2_after{};  // bid + ask after each markout horizon
     std::array<bool, kMaxMarkoutHorizons> markout_ok{};
 

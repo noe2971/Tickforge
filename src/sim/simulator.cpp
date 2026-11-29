@@ -349,6 +349,18 @@ std::int64_t Simulator::mid2_now() noexcept {
     return last_mid2_;
 }
 
+std::int64_t Simulator::mid2_peek() const noexcept {
+    const auto b = xbook_.best(Side::buy);
+    const auto a = xbook_.best(Side::sell);
+    return b && a ? b->price + a->price : 0;
+}
+
+void Simulator::stamp_trigger(std::size_t first_fill) {
+    if (first_fill >= result_.fills.size()) return;
+    const std::int64_t m = mid2_peek();
+    for (std::size_t i = first_fill; i < result_.fills.size(); ++i) result_.fills[i].mid2_trigger_after = m;
+}
+
 Simulator::Shadow* Simulator::shadow(ShadowId id) noexcept {
     if (id == 0 || id > shadows_.size()) return nullptr;
     return &shadows_[id - 1];
@@ -391,7 +403,11 @@ void Simulator::arrive_new(Shadow& s, std::uint64_t t) {
     u.open_qty = s.open;
     deliver_update(u);
 
-    if (would_cross && trading()) take(s, t);
+    if (would_cross && trading()) {
+        const std::size_t first = result_.fills.size();
+        take(s, t);
+        stamp_trigger(first);  // taking never changes the real book
+    }
     if (s.status != OrderStatus::active) return;  // filled completely by taking
     if (s.flags.ioc) {
         OrderUpdate c;
@@ -630,10 +646,12 @@ void Simulator::touch(Price trade_price, char type, std::uint64_t t, std::int64_
 }
 
 void Simulator::real_add(const itch::Header& h, OrderId ref, Side side, Price price, Qty shares, char type) {
+    const std::size_t first = result_.fills.size();
     const std::int64_t mid2 = mid2_now();
     crossing_add(side, price, shares, type, h.timestamp_ns, mid2);
     late_add(side, price, ref, shares);
     xbook_.add(ref, side, price, shares);
+    stamp_trigger(first);
     max_ref_ = std::max(max_ref_, ref);
     deliver_market({h.timestamp_ns, type, side, price, shares, ref, 0, 0});
 }
@@ -642,6 +660,7 @@ void Simulator::real_exec(const itch::Header& h, OrderId ref, Qty shares, bool p
                           char printable) {
     const auto o = xbook_.find(ref);
     if (!o) return;
+    const std::size_t first = result_.fills.size();
     const Price e = priced ? exec_price : o->price;
     const std::uint64_t t = h.timestamp_ns;
     if (trading() && !active_.empty()) {
@@ -669,6 +688,7 @@ void Simulator::real_exec(const itch::Header& h, OrderId ref, Qty shares, bool p
     }
     reduce_ahead(o->side, o->price, ref, shares);
     xbook_.execute(ref, shares);
+    stamp_trigger(first);
     after_real_reduce(ref);
     deliver_market({t, type, o->side, e, shares, ref, 0, printable});
 }
@@ -746,11 +766,13 @@ void Simulator::on(const itch::OrderReplace& m) {
     const OrderId new_ref = m.new_order_reference_number;
     const auto o = xbook_.find(old_ref);
     if (!o) return;
+    const std::size_t first = result_.fills.size();
     const std::int64_t mid2 = mid2_now();
     reduce_ahead(o->side, o->price, old_ref, o->qty);
     crossing_add(o->side, m.price, m.shares, 'U', m.header.timestamp_ns, mid2);
     late_add(o->side, m.price, new_ref, m.shares);
     xbook_.replace(old_ref, new_ref, m.price, m.shares);
+    stamp_trigger(first);
     taken_.erase(old_ref);
     max_ref_ = std::max(max_ref_, new_ref);
     deliver_market({m.header.timestamp_ns, 'U', o->side, static_cast<Price>(m.price), m.shares, old_ref, new_ref, 0});
@@ -759,14 +781,22 @@ void Simulator::on(const itch::OrderReplace& m) {
 void Simulator::on(const itch::Trade& m) {
     advance(m.header.timestamp_ns);
     if (!target(m.header)) return;
-    if (cfg_.model == FillModel::naive_touch) touch(m.price, 'P', m.header.timestamp_ns, mid2_now());
+    if (cfg_.model == FillModel::naive_touch) {
+        const std::size_t first = result_.fills.size();
+        touch(m.price, 'P', m.header.timestamp_ns, mid2_now());
+        stamp_trigger(first);  // a hidden trade does not change the displayed book
+    }
     deliver_market({m.header.timestamp_ns, 'P', book::side_from_itch(m.side), m.price, m.shares, 0, 0, 0});
 }
 
 void Simulator::on(const itch::CrossTrade& m) {
     advance(m.header.timestamp_ns);
     if (!target(m.header)) return;
-    if (cfg_.model == FillModel::naive_touch) touch(m.cross_price, 'Q', m.header.timestamp_ns, mid2_now());
+    if (cfg_.model == FillModel::naive_touch) {
+        const std::size_t first = result_.fills.size();
+        touch(m.cross_price, 'Q', m.header.timestamp_ns, mid2_now());
+        stamp_trigger(first);  // a cross trade does not change the displayed book
+    }
     const Qty shares = m.shares > 0xFFFFFFFFULL ? 0xFFFFFFFFU : static_cast<Qty>(m.shares);
     deliver_market({m.header.timestamp_ns, 'Q', Side::buy, m.cross_price, shares, 0, 0, m.cross_type});
 }

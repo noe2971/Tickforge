@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Runs the Step 4 market-making study (PROGRESS.md, Rules M-Q) end to end:
+# Runs the Step 4 market-making study (PROGRESS.md, Rules M-Q and V) end to end:
 # release build, power check (mains only, recorded at start and end), the
-# 80-configuration grid, charts.
+# 80-configuration grid with one trial's settings, charts.
 #
 #   tools/run_mm_study.sh <trial_number>
+#
+# Trial 2 lives in results/mm_study/; trial n >= 3 in results/mm_study/trial_<n>/.
+# mm_study refuses a folder that already holds a runs.csv, so no trial's files
+# can be overwritten. To rerun a logged trial use tools/reproduce_mm_study.sh.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,7 +15,11 @@ cd "$repo_root"
 source tools/bench_env.sh
 
 trial="${1:?usage: tools/run_mm_study.sh <trial_number>}"
-out="results/mm_study"
+if [[ "$trial" == "2" ]]; then out="results/mm_study"; else out="results/mm_study/trial_${trial}"; fi
+if [[ -f "$out/runs.csv" ]]; then
+    echo "$out/runs.csv already exists: trial $trial has been run (use tools/reproduce_mm_study.sh to rerun it)" >&2
+    exit 3
+fi
 data="data/01302019_AAPL_MSFT_INTC_COLB.tfc"
 [[ -f "$data" ]] || { echo "missing $data (see data/README.md)" >&2; exit 1; }
 

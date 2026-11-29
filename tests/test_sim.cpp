@@ -431,6 +431,91 @@ TEST(SimAccounting, MarkoutsAndMarkToMarketToTheMicroDollar) {
     EXPECT_EQ(r.end_ts, 30 * s);
 }
 
+// ---- Horizon-0 split (PROGRESS.md, Rule S) -----------------------------------------
+// m0 = mid just before the trigger, m1 = right after the trigger message alone,
+// m2 = after every message with the fill's timestamp (horizon 0).
+
+TEST(SimMarkoutSplit, CrossingAddRestsAsTheNewAskAndTheSameNanosecondMovesTheBidToo) {
+    RecordingSchedule strat({place_at(100, Side::buy, P1001, 100)});  // inside the spread, nothing ahead
+    SimConfig cfg = config();
+    cfg.markout_horizons_ns = {0, 1'000};
+    Simulator sim(cfg, strat);
+    std::vector<Bytes> m = prologue();
+    m.push_back(add(kLoc, 10, 1, 'B', 100, kSym, P1000));
+    m.push_back(add(kLoc, 20, 2, 'S', 100, kSym, px(10.03)));
+    m.push_back(add(kLoc, 200, 3, 'S', 100, kSym, P1001));  // would have traded with us: fills 100
+    m.push_back(del(kLoc, 200, 1));                          // same nanosecond: the bid leaves...
+    m.push_back(add(kLoc, 200, 4, 'B', 100, kSym, P999));    // ...and comes back a cent lower
+    m.push_back(del(kLoc, 1'100, 3));                        // 0.9 us later the 10.01 offer is gone
+    m.push_back(add(kLoc, 5'000, 5, 'B', 1, kSym, px(9.00)));
+    feed(sim, m);
+    sim.finish();
+    const SimResult& r = sim.result();
+    ASSERT_EQ(r.fills.size(), 1u);
+    const FillRecord& f = r.fills[0];
+    EXPECT_EQ(f.trigger, 'A');
+    EXPECT_EQ(f.mid2_before, static_cast<std::int64_t>(P1000) + px(10.03));
+    EXPECT_EQ(f.mid2_trigger_after, static_cast<std::int64_t>(P1000) + P1001) << "the crossing order rests as the ask";
+    ASSERT_TRUE(f.markout_ok[0] && f.markout_ok[1]);
+    EXPECT_EQ(f.mid2_after[0], static_cast<std::int64_t>(P999) + P1001);
+    EXPECT_EQ(f.mid2_after[1], static_cast<std::int64_t>(P999) + px(10.03));
+    // T = (10.01 - 10.03) / 2, R = (9.99 - 10.00) / 2, H0 = T + R, drift to 1 us = +1 cent.
+    const double trig = (static_cast<double>(f.mid2_trigger_after) - static_cast<double>(f.mid2_before)) / 2e4;
+    const double rest = (static_cast<double>(f.mid2_after[0]) - static_cast<double>(f.mid2_trigger_after)) / 2e4;
+    EXPECT_NEAR(trig, -0.01, 1e-12);
+    EXPECT_NEAR(rest, -0.005, 1e-12);
+    EXPECT_NEAR(f.markout(0), trig + rest, 1e-12);
+    EXPECT_NEAR(f.markout(1) - f.markout(0), 0.01, 1e-12);
+}
+
+TEST(SimMarkoutSplit, ExecutionThatEmptiesTheLevelIsTheTriggerPartAndTheSweepIsTheRest) {
+    RecordingSchedule strat({place_at(100, Side::buy, P1000, 100)});
+    SimConfig cfg = config();
+    cfg.markout_horizons_ns = {0};
+    Simulator sim(cfg, strat);
+    std::vector<Bytes> m = prologue();
+    m.push_back(add(kLoc, 10, 1, 'B', 100, kSym, P1000));  // ahead of us
+    m.push_back(add(kLoc, 20, 2, 'S', 100, kSym, P1001));
+    m.push_back(add(kLoc, 150, 3, 'B', 50, kSym, P1000));  // behind us
+    m.push_back(add(kLoc, 160, 5, 'B', 100, kSym, P999));
+    m.push_back(add(kLoc, 170, 6, 'B', 100, kSym, P998));
+    // One sell sweeping the bid, all in one nanosecond.
+    m.push_back(executed(kLoc, 200, 1, 100));  // ahead of us: no fill
+    m.push_back(executed(kLoc, 200, 3, 50));   // behind us: we get 50, and 10.00 is now empty
+    m.push_back(executed(kLoc, 200, 5, 100));  // 9.99 would have reached our 10.00 first: the other 50
+    m.push_back(add(kLoc, 1'000, 7, 'B', 1, kSym, px(9.00)));
+    feed(sim, m);
+    sim.finish();
+    const SimResult& r = sim.result();
+    ASSERT_EQ(r.fills.size(), 2u);
+    const FillRecord& a = r.fills[0];
+    const FillRecord& b = r.fills[1];
+    EXPECT_EQ(a.report.qty, 50u);
+    EXPECT_EQ(b.report.qty, 50u);
+    EXPECT_EQ(a.mid2_before, static_cast<std::int64_t>(P1000) + P1001);
+    EXPECT_EQ(a.mid2_trigger_after, static_cast<std::int64_t>(P999) + P1001) << "our level was emptied by the trigger";
+    EXPECT_EQ(b.mid2_before, static_cast<std::int64_t>(P999) + P1001);
+    EXPECT_EQ(b.mid2_trigger_after, static_cast<std::int64_t>(P998) + P1001);
+    ASSERT_TRUE(a.markout_ok[0] && b.markout_ok[0]);
+    EXPECT_EQ(a.mid2_after[0], static_cast<std::int64_t>(P998) + P1001) << "horizon 0 includes the whole sweep";
+    EXPECT_EQ(b.mid2_after[0], a.mid2_after[0]);
+}
+
+TEST(SimMarkoutSplit, HiddenTradeTriggerLeavesTheBookAsItWas) {
+    RecordingSchedule strat({place_at(100, Side::buy, P1000, 100)});
+    Simulator sim(config(0, 0, FillModel::naive_touch), strat);
+    std::vector<Bytes> m = prologue();
+    m.push_back(add(kLoc, 10, 1, 'B', 300, kSym, P1000));
+    m.push_back(add(kLoc, 20, 2, 'S', 100, kSym, P1002));
+    m.push_back(trade(kLoc, 200, 'B', 5, kSym, P1000));  // naive: fills us in full
+    feed(sim, m);
+    sim.finish();
+    const SimResult& r = sim.result();
+    ASSERT_EQ(r.fills.size(), 1u);
+    EXPECT_EQ(r.fills[0].trigger, 'P');
+    EXPECT_EQ(r.fills[0].mid2_trigger_after, r.fills[0].mid2_before);
+}
+
 TEST(SimAccounting, MarkoutPastTheLastMessageIsUnavailable) {
     RecordingSchedule strat({place_at(100, Side::buy, P1001, 100)});
     Simulator sim(config(), strat);

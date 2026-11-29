@@ -141,7 +141,9 @@ private:
     // Exchange side.
     bool target(const itch::Header& h) const noexcept { return symbol_found_ && h.stock_locate == locate_; }
     bool trading() const noexcept { return xstate_ == 'T' || xstate_ == 0; }
-    std::int64_t mid2_now() noexcept;
+    std::int64_t mid2_now() noexcept;  // also remembers it as the last valid mid (used for marks)
+    std::int64_t mid2_peek() const noexcept;  // the same value with no side effect
+    void stamp_trigger(std::size_t first_fill);  // sets mid2_trigger_after of fills [first_fill, end)
     Shadow* shadow(ShadowId id) noexcept;
     void arrive_new(Shadow& s, std::uint64_t t);
     void arrive_cancel(ShadowId id, Qty shares, std::uint64_t t);

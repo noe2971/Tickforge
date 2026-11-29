@@ -3,10 +3,20 @@
 //
 // TwoSidedQuoter — shared mechanics: at most one post-only order per side,
 //   replaced (losing queue priority) when that side's target price changes;
-//   sizes clipped so the reported position stays inside +/- max_inventory;
-//   no quotes before quote_start, with a one-sided book, or when the trading
-//   state is not 'T'. After a rejection a side waits for the next market
-//   event. A derived class only decides the target prices.
+//   sizes clipped to the inventory limit; no quotes before quote_start, with a
+//   one-sided book, or when the trading state is not 'T'. After a rejection a
+//   side waits for the next market event. A derived class only decides the
+//   target prices.
+//
+//   Sizing (QuoterParams::count_open_orders):
+//     true  (Rule T, trial 3 on; the default) — size from the side's exposure:
+//           reported position plus the last reported open shares of every
+//           order on that side not yet known to be finished, including one
+//           whose replacement is in flight. |inventory| can never pass the
+//           limit, at any latency. If no room is left, an order that must
+//           move is cancelled instead of replaced.
+//     false (Rule N as trial 2 ran it) — size from the reported position
+//           only; fills in flight can take inventory past the limit.
 //
 // SymmetricInsideQuoter — Rule N: one tick inside the spread on both sides
 //   when the spread is at least 3 ticks, else join the best on both sides.
@@ -29,6 +39,7 @@ struct QuoterParams {
     Qty size = 100;
     std::int64_t max_inventory = 500;
     std::uint64_t quote_start_ns = 0;  // no orders before this strategy time
+    bool count_open_orders = true;     // see "Sizing" above; false = trial 2
 };
 
 // Counts over every order the strategy sent (place or replace), comparing its
@@ -74,9 +85,13 @@ private:
     };
     void requote(Context& c);
     void requote_side(Context& c, Side s, std::optional<Price> target, Price seen_best);
+    // Shares that could still end up on side s: position (signed toward s) plus
+    // the reported open shares of every unfinished order the strategy sent on s.
+    std::int64_t exposure(Context& c, Side s);
 
     QuoterParams p_;
     Slot slots_[2];
+    std::vector<ShadowId> sent_[2];  // orders sent per side, pruned once known to be finished
     std::uint64_t start_timer_ = 0;
     QuoteStats stats_;
 };
@@ -92,6 +107,12 @@ protected:
     Targets targets(Context& c) override;
 };
 
+// How the Avellaneda-Stoikov bid and ask are put on the tick grid.
+enum class AsRounding : std::uint8_t {
+    away_from_mid,  // Rule O as written (trial 4 on): bid = largest tick <= r - d/2, ask = smallest tick >= r + d/2
+    nearest,        // as trials 2 and 3 ran it: the nearest tick, ties away from the mid
+};
+
 struct AsParams {
     double gamma = 4.56e-5;                // risk aversion, per dollar
     std::uint64_t horizon_end_ns = 0;      // T (15:55:00 in the study)
@@ -99,6 +120,7 @@ struct AsParams {
     std::size_t sigma_window = 1800;       // mid changes kept (30 minutes of 1-second changes)
     std::size_t min_sigma_changes = 60;    // no quotes before this many
     std::size_t min_executions = 20;       // no quotes before this many
+    AsRounding rounding = AsRounding::away_from_mid;
 };
 
 // One Avellaneda-Stoikov quote, rounded to cents and made post-only.
@@ -112,7 +134,7 @@ struct AsQuote {
 // Pure formula (Rule O): mid in $, q in shares, var in $^2/s, mean_dist = 1/k
 // in $, tau = T - t in seconds, gamma per $; best_bid/best_ask in ITCH units.
 AsQuote as_quote(double mid, std::int64_t q, double var, double mean_dist, double tau, double gamma,
-                 Price best_bid, Price best_ask) noexcept;
+                 Price best_bid, Price best_ask, AsRounding rounding = AsRounding::away_from_mid) noexcept;
 
 class AvellanedaStoikov final : public TwoSidedQuoter {
 public:

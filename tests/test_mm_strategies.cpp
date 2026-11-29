@@ -162,6 +162,102 @@ TEST(SymmetricQuoter, SizesAreClippedToTheInventoryLimitAndBuyingStopsThere) {
     check_accounting(r);
 }
 
+// ---- Sizing from position plus open orders (Rule T) --------------------------------
+
+namespace {
+// With 10 us order latency: the strategy moves its bid (10.01 -> 10.00) at
+// 20 us, and the old bid buys 60 shares at 25 us, before the move arrives at
+// 30 us. Later the moved order (10.00) fills as far as its size allows.
+std::vector<Bytes> replace_in_flight_stream() {
+    std::vector<Bytes> m = prologue();
+    m.push_back(add(kLoc, 10, 1, 'B', 500, kSym, px(10.00)));
+    m.push_back(add(kLoc, 20, 2, 'S', 500, kSym, px(10.05)));        // we bid 10.01, offer 10.04
+    m.push_back(add(kLoc, 20'000, 3, 'S', 100, kSym, px(10.02)));    // 2-tick spread: move to 10.00 / 10.02
+    m.push_back(executed(kLoc, 25'000, 1, 60));                       // a sale at 10.00 hits our 10.01 first
+    m.push_back(executed(kLoc, 40'000, 1, 440));                      // the rest of the queue at 10.00
+    m.push_back(add(kLoc, 41'000, 4, 'B', 200, kSym, px(10.00)));    // behind us
+    m.push_back(executed(kLoc, 42'000, 4, 200));                      // reaches our 10.00 order
+    m.push_back(add(kLoc, 50'000, 5, 'B', 1, kSym, px(9.00)));
+    return m;
+}
+}  // namespace
+
+TEST(SymmetricQuoter, ReplacementInFlightPassedTheLimitInTrial2AndNoLonger) {
+    QuoterParams old_rule{100, 150, 0, /*count_open_orders=*/false};
+    SymmetricInsideQuoter legacy(old_rule);
+    const SimResult a = run(config(10'000, 0), legacy, replace_in_flight_stream());
+    EXPECT_EQ(a.stats.max_inventory, 160) << "60 from the old order + a full 100 from its replacement";
+    check_accounting(a);
+
+    SymmetricInsideQuoter fixed(QuoterParams{100, 150, 0, true});
+    const SimResult b = run(config(10'000, 0), fixed, replace_in_flight_stream());
+    const auto buys = of_side(b.decisions, Side::buy);
+    ASSERT_GE(buys.size(), 2u);
+    EXPECT_EQ(buys[1].kind, DecisionKind::replace);
+    EXPECT_EQ(buys[1].qty, 50u) << "150 - (position 0 + 100 still open on the order being replaced)";
+    EXPECT_EQ(b.stats.max_inventory, 110);
+    EXPECT_LE(b.stats.max_inventory, 150);
+    check_accounting(b);
+}
+
+TEST(SymmetricQuoter, WithNoRoomLeftAnOrderThatMustMoveIsCancelledAndPlacedAgainSmaller) {
+    SymmetricInsideQuoter legacy(QuoterParams{100, 100, 0, false});
+    EXPECT_EQ(run(config(10'000, 0), legacy, replace_in_flight_stream()).stats.max_inventory, 160);
+
+    SymmetricInsideQuoter s(QuoterParams{100, 100, 0, true});
+    const SimResult r = run(config(10'000, 0), s, replace_in_flight_stream());
+    // At 20 us: no room on either side (100 open each), so both orders are cancelled.
+    int cancels_at_20us = 0;
+    for (const Decision& d : r.decisions)
+        if (d.kind == DecisionKind::cancel && d.ts == 20'000) ++cancels_at_20us;
+    EXPECT_EQ(cancels_at_20us, 2);
+    // The bid cancel is reported at 30 us after 60 shares filled: a new 40-share bid.
+    bool placed_40 = false;
+    for (const Decision& d : of_side(r.decisions, Side::buy))
+        if (d.kind == DecisionKind::place && d.ts == 30'000 && d.qty == 40 && d.price == px(10.00)) placed_40 = true;
+    EXPECT_TRUE(placed_40);
+    EXPECT_EQ(r.stats.max_inventory, 100);
+    check_accounting(r);
+}
+
+TEST(TwoSidedQuoters, ExposureSizingNeverPassesTheLimitOnRandomStreams) {
+    const std::uint64_t seeds = tickforge::test::full_or_short(20, 5, "exposure sizing random streams");
+    int legacy_over = 0, runs = 0;
+    for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
+        StreamGen g(seed);
+        std::vector<Bytes> msgs = prologue();
+        g.generate(msgs, 4000);
+        for (std::uint64_t lat : {0ULL, 10'000ULL, 1'000'000ULL}) {
+            for (FillModel model : {FillModel::queue_aware, FillModel::naive_touch}) {
+                for (int kind = 0; kind < 2; ++kind) {
+                    for (bool count_open : {true, false}) {
+                        AsParams ap;
+                        ap.sample_interval_ns = 500'000;  // the streams last tens of ms
+                        ap.min_sigma_changes = 5;
+                        ap.min_executions = 5;
+                        ap.horizon_end_ns = 10 * kSec;
+                        const QuoterParams qp{100, 200, 0, count_open};
+                        SymmetricInsideQuoter sq(qp);
+                        AvellanedaStoikov as(qp, ap);
+                        Strategy& st = kind == 0 ? static_cast<Strategy&>(sq) : static_cast<Strategy&>(as);
+                        const SimResult r = run(config(lat, lat, model), st, msgs);
+                        const std::int64_t worst = std::max(r.stats.max_inventory, -r.stats.min_inventory);
+                        if (count_open) {
+                            ++runs;
+                            EXPECT_LE(worst, 200) << "seed " << seed << " latency " << lat << " kind " << kind;
+                            check_accounting(r);
+                        } else if (worst > 200) {
+                            ++legacy_over;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_GT(runs, 0);
+    EXPECT_GT(legacy_over, 0) << "these streams are able to show the trial 2 leak";
+}
+
 TEST(SymmetricQuoter, CancelsBothSidesWhenTradingHalts) {
     SymmetricInsideQuoter s(QuoterParams{100, 500, 0});
     std::vector<Bytes> m = prologue();
@@ -198,14 +294,40 @@ TEST(AvellanedaStoikovFormula, ReservationAndSpreadMatchThePaper) {
     const AsQuote q = as_quote(10.005, 500, var, m, tau, g, px(10.00), px(10.01));
     EXPECT_NEAR(q.reservation, 10.005 - 500 * risk, 1e-12);
     EXPECT_NEAR(q.half_spread, 0.5 * risk + std::log1p(g * m) / g, 1e-15);
-    // r - d/2 = 9.947966 -> nearest cent at or below = 9.95; the ask, 9.958, is
-    // raised to best bid + 1 tick = 10.01 so it does not cross.
-    EXPECT_EQ(q.bid, std::optional<Price>(px(9.95)));
+    // r - d/2 = 9.947964 -> Rule O: the nearest cent at or below = 9.94; the ask,
+    // 9.958, is raised to best bid + 1 tick = 10.01 so it does not cross.
+    EXPECT_EQ(q.bid, std::optional<Price>(px(9.94)));
     EXPECT_EQ(q.ask, std::optional<Price>(px(10.01)));
-    // Short inventory mirrors it.
+    // Short inventory mirrors it: r + d/2 = 10.062036 -> 10.07; the bid is capped at 10.00.
     const AsQuote s = as_quote(10.005, -500, var, m, tau, g, px(10.00), px(10.01));
     EXPECT_EQ(s.bid, std::optional<Price>(px(10.00)));
-    EXPECT_EQ(s.ask, std::optional<Price>(px(10.06)));
+    EXPECT_EQ(s.ask, std::optional<Price>(px(10.07)));
+}
+
+TEST(AvellanedaStoikovFormula, TrialTwoRoundingWasTheNearestCentAndMovedQuotesTowardTheMid) {
+    // What trials 2 and 3 ran (AsRounding::nearest), kept so they can be rerun.
+    const double g = 4.56e-5, var = 1e-4, tau = 22'800, m = 0.005;
+    const AsQuote q = as_quote(10.005, 500, var, m, tau, g, px(10.00), px(10.01), AsRounding::nearest);
+    EXPECT_EQ(q.bid, std::optional<Price>(px(9.95))) << "9.947964 rounded up, toward the mid";
+    const AsQuote s = as_quote(10.005, -500, var, m, tau, g, px(10.00), px(10.01), AsRounding::nearest);
+    EXPECT_EQ(s.ask, std::optional<Price>(px(10.06))) << "10.062036 rounded down, toward the mid";
+}
+
+TEST(AvellanedaStoikovFormula, RoundingAwayFromTheMidNeverQuotesInsideTheFormulaPrices) {
+    int nearest_inside = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const double mid = 10.0 + 0.0005 * i;
+        const std::int64_t q = (i % 21 - 10) * 50;
+        const double var = 1e-6 * (i % 7), md = 0.0001 * (i % 13), tau = 100.0 * (i % 11);
+        const AsQuote a = as_quote(mid, q, var, md, tau, 4.56e-5, px(9.0), px(12.0));
+        ASSERT_TRUE(a.bid && a.ask);
+        // In $0.0001 units; 1e-6 units of slack for the 1e-9-tick tolerance.
+        EXPECT_LE(static_cast<double>(*a.bid), (a.reservation - a.half_spread) * 1e4 + 1e-6) << i;
+        EXPECT_GE(static_cast<double>(*a.ask), (a.reservation + a.half_spread) * 1e4 - 1e-6) << i;
+        const AsQuote n = as_quote(mid, q, var, md, tau, 4.56e-5, px(9.0), px(12.0), AsRounding::nearest);
+        if (static_cast<double>(*n.bid) > (n.reservation - n.half_spread) * 1e4 + 1e-6) ++nearest_inside;
+    }
+    EXPECT_GT(nearest_inside, 0) << "the old rounding does quote inside the formula's bid";
 }
 
 TEST(AvellanedaStoikovFormula, OneLotAtTheOpenMovesATypicalStockOneTick) {
@@ -301,10 +423,11 @@ TEST(AvellanedaStoikovStrategy, BuyingLowersTheQuotes) {
     m.push_back(add(kLoc, 20, 2, 'S', 500, kSym, px(10.10)));
     m.push_back(executed(kLoc, kSec / 2, 2, 10));                               // 5 cents from mid 10.05
     m.push_back(del(kLoc, 3 * kSec / 2, 2));
-    m.push_back(add(kLoc, 3 * kSec / 2, 3, 'S', 500, kSym, px(10.12)));       // mid 10.06: change +1c
+    m.push_back(add(kLoc, 3 * kSec / 2, 3, 'S', 500, kSym, px(10.14)));       // mid 10.07: change +2c
     m.push_back(add(kLoc, 5 * kSec / 2, 4, 'B', 1, kSym, px(9.50)));          // ready after the 2 s sample
-    // At 2 s: var 1e-4 $^2/s, 1/k = $0.05, so r = 10.06 and d/2 = 0.0505: we bid
-    // 10.01 (inside) and offer 10.11. A real sell at 10.01 hits our bid.
+    // At 2 s: var 4e-4 $^2/s, 1/k = $0.05, so r = 10.07 and d/2 = 0.0520: we bid
+    // 10.01 (10.0180 rounded down, inside the 10.00 bid) and offer 10.13. A real
+    // sell at 10.01 hits our bid.
     m.push_back(add(kLoc, 3 * kSec, 5, 'S', 100, kSym, px(10.01)));
     m.push_back(del(kLoc, 4 * kSec, 5));
     m.push_back(add(kLoc, 5 * kSec, 6, 'B', 1, kSym, px(9.50)));

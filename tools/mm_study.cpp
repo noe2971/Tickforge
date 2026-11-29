@@ -1,14 +1,20 @@
-// mm_study: the Step 4 market-making study (PROGRESS.md, Rules M-Q).
+// mm_study: the Step 4 market-making study (PROGRESS.md, Rules M-Q, S-V).
 //
-//   mm_study <file.tfc> <out_dir> <trials.jsonl> <trial_number> <commit>
+//   mm_study [--reproduce] <file.tfc> <out_dir> <trials.jsonl> <trial_number> <commit>
 //
 // Runs the pre-registered grid: strategy {symmetric, avellaneda_stoikov} x
 // symbol {AAPL, MSFT, INTC, COLB} x fill model {naive, queue-aware} x latency
-// {0, 10 us, 100 us, 1 ms, 10 ms} (both directions). Writes CSV files and a
-// Markdown report to out_dir and appends one line per configuration to the
-// trials log (Rule Q). It refuses to run if the trial number is already in
-// the log, so a rerun can never overwrite an earlier trial. Every number
-// written is measured from the runs.
+// {0, 10 us, 100 us, 1 ms, 10 ms} (both directions), with the settings of one
+// trial from kTrials below. Writes CSV files and a Markdown report to out_dir
+// and appends one line per configuration to the trials log (Rule Q).
+//
+// It refuses a trial number that is not in kTrials (a trial's settings must be
+// in code, and in PROGRESS.md, before it runs), one already in the log, and an
+// out_dir that already holds a runs.csv, so a rerun can never overwrite an
+// earlier trial's log lines or files (Rule V). --reproduce reruns a trial that
+// is already in the log into a fresh out_dir and writes nothing to the log;
+// tools/reproduce_mm_study.sh compares its CSVs with the committed ones.
+// Every number written is measured from the runs.
 
 #include <algorithm>
 #include <atomic>
@@ -49,6 +55,29 @@ constexpr Qty kSize = 100;
 constexpr std::int64_t kMaxInv = 500;
 constexpr double kGamma = 4.56e-5;
 
+// Every trial this tool can run, with what makes it different (PROGRESS.md).
+struct TrialDef {
+    int number;
+    bool count_open_orders;  // Rule T sizing (true) or Rule N as trial 2 ran it (false)
+    AsRounding rounding;     // Avellaneda-Stoikov rounding to the tick
+    const char* sizing;      // for the report and the trials log
+    const char* rounding_text;
+    const char* summary;
+};
+const TrialDef kTrials[] = {
+    {2, false, AsRounding::nearest, "reported position only (Rule N as run)",
+     "nearest cent, ties away from the mid (as trial 2 ran it)", "Rules M-Q, pre-registered"},
+    {3, true, AsRounding::nearest, "reported position plus open orders (Rule T)",
+     "nearest cent, ties away from the mid (as trial 2)", "trial 2 with Rule T sizing (PROGRESS.md, audit)"},
+    {4, true, AsRounding::away_from_mid, "reported position plus open orders (Rule T)",
+     "away from the mid, as Rule O states (Rule U)", "trial 3 with Rule U rounding (PROGRESS.md, audit)"},
+};
+const TrialDef* find_trial(int n) {
+    for (const TrialDef& t : kTrials)
+        if (t.number == n) return &t;
+    return nullptr;
+}
+
 struct Config {
     std::string strategy, symbol;
     FillModel model;
@@ -60,12 +89,22 @@ struct Markout {
     std::uint64_t shares = 0, fills = 0;
 };
 
+// Rule S: horizon-0 split, share-weighted sums in cents x shares.
+enum TriggerClass : std::size_t { kAll = 0, kExecution, kCrossingAdd, kHiddenOrCross, kClasses };
+const char* kClassNames[kClasses] = {"all", "execution", "crossing_add", "hidden_or_cross"};
+struct Split {
+    std::uint64_t fills = 0, shares = 0, excluded = 0;
+    double trig = 0, rest = 0, h0 = 0;
+    std::vector<double> drift;  // per horizon; [0] unused (horizon 0 has no drift)
+};
+
 struct Run {
     Config cfg;
     SimResult r;
     QuoteStats q;
     std::size_t as_sigma_changes = 0, as_execs = 0;
     std::vector<Markout> mk;
+    std::vector<Split> split;  // per TriggerClass
     double mean_abs_inv = 0;
     std::uint64_t trig_e = 0, trig_c = 0, trig_add = 0, trig_pq = 0;
     double half_spread_cents = 0;
@@ -110,8 +149,47 @@ double mk_px(const Run& w, std::size_t h) {
 }
 std::string opt(double v, int d) { return std::isnan(v) ? "" : fx(v, d); }
 std::string optmd(double v, int d) { return std::isnan(v) ? "-" : fx(v, d); }
+double split_mean(const Split& s, double sum) { return s.shares ? sum / static_cast<double>(s.shares) : NAN; }
+double trig_share(const Split& s) { return s.shares && s.h0 != 0 ? s.trig / s.h0 : NAN; }
 
-Run run_one(const std::string& path, const Config& c) {
+TriggerClass classify(char trigger) {
+    switch (trigger) {
+        case 'E': case 'C': return kExecution;
+        case 'A': case 'F': case 'U': return kCrossingAdd;
+        case 'P': case 'Q': return kHiddenOrCross;
+        default: return kAll;  // 'T' (taking on arrival): counted under "all" only
+    }
+}
+
+// Rule S, per fill: T = side (m1 - m0)/2, R = side (m2 - m1)/2, D(h) = side (mid(h) - m2)/2,
+// in cents; only fills whose four mids are all two-sided.
+void add_split(Run& w, const FillRecord& f) {
+    const TriggerClass k = classify(f.trigger);
+    bool ok = f.mid2_before != 0 && f.mid2_trigger_after != 0;
+    for (std::size_t h = 0; h < kHorizons.size(); ++h) ok = ok && f.markout_ok[h];
+    const std::size_t targets[2] = {kAll, static_cast<std::size_t>(k)};
+    const std::size_t n_targets = k == kAll ? 1 : 2;
+    const double side = f.report.side == Side::buy ? 1.0 : -1.0;
+    const double q = f.report.qty;
+    for (std::size_t i = 0; i < n_targets; ++i) {
+        Split& s = w.split[targets[i]];
+        if (!ok) {
+            ++s.excluded;
+            continue;
+        }
+        const double m0 = static_cast<double>(f.mid2_before), m1 = static_cast<double>(f.mid2_trigger_after),
+                     m2 = static_cast<double>(f.mid2_after[0]);
+        ++s.fills;
+        s.shares += f.report.qty;
+        s.trig += side * (m1 - m0) / 200.0 * q;
+        s.rest += side * (m2 - m1) / 200.0 * q;
+        s.h0 += side * (m2 - m0) / 200.0 * q;
+        for (std::size_t h = 1; h < kHorizons.size(); ++h)
+            s.drift[h] += side * (static_cast<double>(f.mid2_after[h]) - m2) / 200.0 * q;
+    }
+}
+
+Run run_one(const std::string& path, const Config& c, const TrialDef& trial) {
     SimConfig sc;
     sc.symbol = c.symbol;
     sc.model = c.model;
@@ -120,7 +198,7 @@ Run run_one(const std::string& path, const Config& c) {
     sc.start_ns = kSimStart;
     sc.end_ns = kEnd;
     sc.markout_horizons_ns = kHorizons;
-    const QuoterParams qp{kSize, kMaxInv, kQuoteStart};
+    const QuoterParams qp{kSize, kMaxInv, kQuoteStart, trial.count_open_orders};
     Run w;
     w.cfg = c;
     if (c.strategy == "symmetric") {
@@ -131,6 +209,7 @@ Run run_one(const std::string& path, const Config& c) {
         AsParams ap;
         ap.gamma = kGamma;
         ap.horizon_end_ns = kEnd;
+        ap.rounding = trial.rounding;
         AvellanedaStoikov s(qp, ap);
         w.r = run_file(path, sc, s);
         w.q = s.quote_stats();
@@ -138,13 +217,16 @@ Run run_one(const std::string& path, const Config& c) {
         w.as_execs = s.executions();
     }
     const SimResult& r = w.r;
-    // Markouts, triggers, half-spread captured.
+    // Markouts, triggers, half-spread captured, horizon-0 split.
     w.mk.assign(kHorizons.size(), {});
+    w.split.assign(kClasses, Split{});
+    for (Split& s : w.split) s.drift.assign(kHorizons.size(), 0.0);
     double cap = 0;
     std::uint64_t cap_sh = 0;
     Micros cash = 0;
     std::int64_t inv = 0;
     for (const FillRecord& f : r.fills) {
+        add_split(w, f);
         for (std::size_t h = 0; h < kHorizons.size(); ++h) {
             if (!f.markout_ok[h]) continue;
             w.mk[h].mid += f.markout(h) * f.report.qty;
@@ -194,27 +276,46 @@ std::string iso_now() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 6) {
-        std::cerr << "usage: mm_study <file.tfc> <out_dir> <trials.jsonl> <trial_number> <commit>\n";
+    std::vector<std::string> args(argv + 1, argv + argc);
+    const bool reproduce = !args.empty() && args.front() == "--reproduce";
+    if (reproduce) args.erase(args.begin());
+    if (args.size() != 5) {
+        std::cerr << "usage: mm_study [--reproduce] <file.tfc> <out_dir> <trials.jsonl> <trial_number> <commit>\n";
         return 2;
     }
-    const std::string path = argv[1];
-    const std::filesystem::path out = argv[2];
-    const std::string trials = argv[3];
-    const int trial = std::stoi(argv[4]);
-    const std::string commit = argv[5];
+    const std::string path = args[0];
+    const std::filesystem::path out = args[1];
+    const std::string trials = args[2];
+    const int trial = std::stoi(args[3]);
+    const std::string commit = args[4];
 
-    // Rule Q: never reuse a trial number.
+    // Rule V: a trial's settings must be defined before it runs.
+    const TrialDef* def = find_trial(trial);
+    if (def == nullptr) {
+        std::cerr << "trial " << trial << " is not defined in tools/mm_study.cpp (kTrials); write its rules in "
+                     "PROGRESS.md and add it there first\n";
+        return 3;
+    }
+    // Rule Q: never reuse a trial number. A reproduction needs the trial to be logged.
+    bool logged = false;
     {
         std::ifstream in(trials);
         std::string line;
         const std::string key = "\"trial\": " + std::to_string(trial) + ",";
-        while (std::getline(in, line)) {
-            if (line.find(key) != std::string::npos) {
-                std::cerr << "trial " << trial << " is already in " << trials << "; use a new trial number\n";
-                return 3;
-            }
-        }
+        while (std::getline(in, line)) logged = logged || line.find(key) != std::string::npos;
+    }
+    if (logged && !reproduce) {
+        std::cerr << "trial " << trial << " is already in " << trials << "; use a new trial number\n";
+        return 3;
+    }
+    if (!logged && reproduce) {
+        std::cerr << "trial " << trial << " is not in " << trials << "; there is nothing to reproduce\n";
+        return 3;
+    }
+    // Rule V: never overwrite a trial's results.
+    if (std::filesystem::exists(out / "runs.csv")) {
+        std::cerr << (out / "runs.csv").string() << " already exists; each trial writes to its own folder\n";
+        return 3;
     }
     if (!std::filesystem::exists(path)) {
         std::cerr << "missing " << path << "\n";
@@ -238,7 +339,7 @@ int main(int argc, char** argv) {
         pool.emplace_back([&] {
             for (std::size_t i; (i = next.fetch_add(1)) < grid.size();) {
                 try {
-                    runs[i] = run_one(path, grid[i]);
+                    runs[i] = run_one(path, grid[i], *def);
                     std::lock_guard<std::mutex> g(log_mu);
                     std::cerr << "done " << grid[i].strategy << " " << grid[i].symbol << " "
                               << model_name(grid[i].model) << " " << lat_name(grid[i].latency) << "\n";
@@ -345,21 +446,48 @@ int main(int argc, char** argv) {
               << "," << usd(w.r.final_mtm) << "," << fx(fill_rate(w.r.stats), 6) << "," << w.r.stats.fills << ","
               << w.r.stats.filled_shares << "\n";
     }
+    // ---- markout_decomposition.csv (Rule S) ---------------------------------------
+    {
+        std::ofstream f(out / "markout_decomposition.csv");
+        f << "trial,strategy,symbol,fill_model,latency_ns,trigger_class,fills,shares,fills_excluded,trigger_cents,"
+             "same_ns_cents,h0_cents";
+        for (std::size_t h = 1; h < kHorizons.size(); ++h) f << ",drift_cents_" << kHorizons[h] << "ns";
+        f << ",trigger_share_of_h0\n";
+        for (const Run& w : runs)
+            for (std::size_t k = 0; k < kClasses; ++k) {
+                const Split& s = w.split[k];
+                f << trial << "," << w.cfg.strategy << "," << w.cfg.symbol << "," << model_name(w.cfg.model) << ","
+                  << w.cfg.latency << "," << kClassNames[k] << "," << s.fills << "," << s.shares << "," << s.excluded
+                  << "," << opt(split_mean(s, s.trig), 4) << "," << opt(split_mean(s, s.rest), 4) << ","
+                  << opt(split_mean(s, s.h0), 4);
+                for (std::size_t h = 1; h < kHorizons.size(); ++h) f << "," << opt(split_mean(s, s.drift[h]), 4);
+                f << "," << opt(trig_share(s), 4) << "\n";
+            }
+    }
 
     // ---- report.md -----------------------------------------------------------------
     {
         std::ofstream md(out / "report.md");
-        md << "# Step 4 market-making study, trial " << trial << "\n\n"
+        md << "# Step 4 market-making study, trial " << trial << (reproduce ? " (reproduction)" : "") << "\n\n"
            << "Generated by `tools/mm_study` from `" << path.substr(path.find_last_of('/') + 1) << "` at commit `"
            << commit << "`. Rules M-Q in `PROGRESS.md`. Quotes 09:35:00-15:55:00 ET (observation from 09:30:00); "
               "latency L applies to order entry and to market data; maker rebate $0.0020/share, taker fee "
               "$0.0030/share; P&L marked at the real midpoint at 15:55:00, no flattening. Order size 100, "
-              "inventory limit 500, gamma = 4.56e-5 per $. Every number is measured from the runs.\n\n";
-        std::size_t invalid = 0;
-        for (const Run& w : runs) invalid += w.valid ? 0 : 1;
+              "inventory limit 500, gamma = 4.56e-5 per $. Trial "
+           << trial << ": " << def->summary << ". Order sizes from " << def->sizing
+           << "; Avellaneda-Stoikov rounding: " << def->rounding_text << ". Every number is measured from the runs.\n\n";
+        std::size_t invalid = 0, over = 0;
+        std::int64_t worst = 0;
+        for (const Run& w : runs) {
+            invalid += w.valid ? 0 : 1;
+            worst = std::max(worst, max_abs_inv(w.r.stats));
+            over += max_abs_inv(w.r.stats) > kMaxInv ? 1 : 0;
+        }
         md << "Validity: " << runs.size() - invalid << " of " << runs.size()
            << " runs passed every check (0 look-ahead violations, 0 `ahead` underflows, cash and inventory rebuilt "
-              "from the fills equal the simulator's).\n\n";
+              "from the fills equal the simulator's).\n\n"
+           << "Inventory: the largest |inventory| in any run was " << worst << " shares; " << over << " of "
+           << runs.size() << " runs went past the " << kMaxInv << "-share limit.\n\n";
         auto sname = [](const std::string& s) { return s == "symmetric" ? "Symmetric" : "Avellaneda-Stoikov"; };
         auto mname = [](FillModel m) { return m == FillModel::queue_aware ? "queue-aware" : "naive"; };
 
@@ -419,6 +547,26 @@ int main(int argc, char** argv) {
                     for (std::size_t h = 0; h < kHorizons.size(); ++h) md << " " << optmd(mk_mid(w, h), 3) << " |";
                     md << "\n";
                 }
+        md << "\n## Horizon-0 markout split at latency 0 (Rule S), cents per share\n\n"
+           << "T = the move caused by the message that filled us, on its own; R = every other message in the same "
+              "nanosecond; H0 = T + R, the horizon-0 markout; D(1 s) = the move from horizon 0 to 1 s, after the "
+              "event. Share-weighted over fills whose mids were all two-sided (`markout_decomposition.csv` has every "
+              "latency and horizon).\n\n"
+           << "| Strategy | Symbol | Model | Trigger | Fills | H0 | T | R | T / H0 | D(1 s) |\n"
+              "|---|---|---|---|---:|---:|---:|---:|---:|---:|\n";
+        for (const char* st : kStrategies)
+            for (const char* sym : kSymbols)
+                for (FillModel m : {FillModel::naive_touch, FillModel::queue_aware}) {
+                    const Run& w = find(st, sym, m, 0);
+                    for (std::size_t k = 0; k < kClasses; ++k) {
+                        const Split& s = w.split[k];
+                        if (s.fills == 0) continue;
+                        md << "| " << sname(st) << " | " << sym << " | " << mname(m) << " | " << kClassNames[k] << " | "
+                           << num(s.fills) << " | " << optmd(split_mean(s, s.h0), 3) << " | "
+                           << optmd(split_mean(s, s.trig), 3) << " | " << optmd(split_mean(s, s.rest), 3) << " | "
+                           << optmd(trig_share(s), 2) << " | " << optmd(split_mean(s, s.drift[kH1s]), 3) << " |\n";
+                    }
+                }
         md << "\n## Details (every run)\n\n| Strategy | Symbol | Model | Latency | Fills | Filled shares | Gross P&L "
               "($) | Rebates ($) | P&L ($) | End inv | Mean abs inv | Quotes improved / at best / behind | Fills "
               "by E / C / crossing add / P-Q | Half-spread captured (c) | Post-only rejects | Self-cross rejects | "
@@ -438,7 +586,7 @@ int main(int argc, char** argv) {
     }
 
     // ---- trials log (Rule Q) ---------------------------------------------------------
-    {
+    if (!reproduce) {
         std::ofstream f(trials, std::ios::app);
         const std::string date = iso_now();
         for (std::size_t i = 0; i < runs.size(); ++i) {
@@ -446,22 +594,23 @@ int main(int argc, char** argv) {
             const bool as = w.cfg.strategy != "symmetric";
             std::ostringstream p;
             p << "{\"order_size\": " << kSize << ", \"max_inventory\": " << kMaxInv
-              << ", \"post_only\": true, \"quote_start\": \"09:35:00\"";
+              << ", \"post_only\": true, \"quote_start\": \"09:35:00\", \"sizing\": \"" << def->sizing << "\"";
             if (as)
                 p << ", \"gamma_per_usd\": " << kGamma << ", \"T\": \"15:55:00\", \"sigma\": \"mean squared 1 s mid "
                      "change, last 1800 changes\", \"k\": \"1 / mean |exec price - mid| over E and printable C since "
-                     "09:30\", \"min_sigma_changes\": 60, \"min_executions\": 20}";
+                     "09:30\", \"min_sigma_changes\": 60, \"min_executions\": 20, \"rounding\": \""
+                  << def->rounding_text << "\"}";
             else
                 p << ", \"pricing\": \"one tick inside when spread >= 3 ticks, else join\"}";
             f << "{\"trial\": " << trial << ", \"config_id\": \"" << trial << "-" << (i + 1) << "\", \"date\": \""
-              << date << "\", \"step\": \"Step 4 market-making study (Rules M-Q)\", \"commit\": \"" << commit
+              << date << "\", \"step\": \"Step 4 market-making study: " << def->summary << "\", \"commit\": \"" << commit
               << "\", \"strategy\": \"" << (as ? "AvellanedaStoikov" : "SymmetricInsideQuoter") << "\", \"params\": "
               << p.str() << ", \"symbol\": \"" << w.cfg.symbol << "\", \"fill_model\": \""
               << (w.cfg.model == FillModel::queue_aware ? "queue_aware" : "naive_touch")
               << "\", \"order_latency_ns\": " << w.cfg.latency << ", \"market_data_latency_ns\": " << w.cfg.latency
               << ", \"fees\": {\"maker_rebate_per_share\": 0.002, \"taker_fee_per_share\": 0.003}, \"session\": "
-                 "\"09:35:00-15:55:00 ET\", \"data\": \"data/01302019_AAPL_MSFT_INTC_COLB.tfc\", \"results_file\": "
-                 "\"results/mm_study/runs.csv\", \"looked_at\": true, \"outcome\": {\"valid\": "
+                 "\"09:35:00-15:55:00 ET\", \"data\": \"data/01302019_AAPL_MSFT_INTC_COLB.tfc\", \"results_file\": \""
+              << (out / "runs.csv").generic_string() << "\", \"looked_at\": true, \"outcome\": {\"valid\": "
               << (w.valid ? "true" : "false") << ", \"fills\": " << w.r.stats.fills
               << ", \"filled_shares\": " << w.r.stats.filled_shares << ", \"pnl_usd\": " << usd(w.r.final_mtm)
               << ", \"fill_rate\": " << fx(fill_rate(w.r.stats), 6) << ", \"markout_1s_mid_cents\": "
@@ -469,6 +618,9 @@ int main(int argc, char** argv) {
               << max_abs_inv(w.r.stats) << "}}\n";
         }
     }
-    std::cout << "wrote " << out.string() << " and appended " << runs.size() << " lines to " << trials << "\n";
+    if (reproduce)
+        std::cout << "reproduction of trial " << trial << ": wrote " << out.string() << "; trials log not touched\n";
+    else
+        std::cout << "wrote " << out.string() << " and appended " << runs.size() << " lines to " << trials << "\n";
     return 0;
 }

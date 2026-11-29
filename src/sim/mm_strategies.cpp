@@ -75,10 +75,15 @@ void TwoSidedQuoter::requote_side(Context& c, Side s, std::optional<Price> targe
         sl = Slot{};
         sl.blocked = blocked;
     }
-    const std::int64_t pos = c.position();
-    const std::int64_t room = s == Side::buy ? p_.max_inventory - pos : p_.max_inventory + pos;
+    std::int64_t room;
+    if (p_.count_open_orders) {
+        room = p_.max_inventory - exposure(c, s);  // Rule T
+    } else {
+        const std::int64_t pos = c.position();  // Rule N as trial 2 ran it
+        room = s == Side::buy ? p_.max_inventory - pos : p_.max_inventory + pos;
+    }
     const Qty size = static_cast<Qty>(std::clamp<std::int64_t>(room, 0, static_cast<std::int64_t>(p_.size)));
-    if (!target || size == 0) {
+    if (!target || (!p_.count_open_orders && size == 0)) {
         if (sl.id != 0 && !sl.cancelling) {
             c.cancel(sl.id);
             sl.cancelling = true;
@@ -86,7 +91,16 @@ void TwoSidedQuoter::requote_side(Context& c, Side s, std::optional<Price> targe
         return;
     }
     if (sl.cancelling || sl.blocked) return;
-    if (sl.id != 0 && sl.price == *target) return;
+    if (sl.id != 0 && sl.price == *target) return;  // resting at the target: its shares are already counted
+    if (size == 0) {
+        // Rule T: no room for a new order or a replacement. An order that has to
+        // move is cancelled; once that is reported the side is quoted again.
+        if (sl.id != 0) {
+            c.cancel(sl.id);
+            sl.cancelling = true;
+        }
+        return;
+    }
     ++stats_.quotes;
     if (seen_best == 0 || *target == seen_best) {
         ++stats_.at_best;
@@ -103,6 +117,22 @@ void TwoSidedQuoter::requote_side(Context& c, Side s, std::optional<Price> targe
         sl.id = c.replace(sl.id, *target, size);
     }
     sl.price = *target;
+    if (p_.count_open_orders) sent_[book::index(s)].push_back(sl.id);
+}
+
+std::int64_t TwoSidedQuoter::exposure(Context& c, Side s) {
+    std::vector<ShadowId>& ids = sent_[book::index(s)];
+    std::int64_t open = 0;
+    std::size_t kept = 0;
+    for (const ShadowId id : ids) {
+        const KnownOrder* k = c.order(id);
+        if (finished(k)) continue;  // its fills (if any) are already in the position
+        open += k->open;
+        ids[kept++] = id;
+    }
+    ids.resize(kept);
+    const std::int64_t pos = c.position();
+    return (s == Side::buy ? pos : -pos) + open;
 }
 
 // ---- SymmetricInsideQuoter ----------------------------------------------------
@@ -119,17 +149,26 @@ TwoSidedQuoter::Targets SymmetricInsideQuoter::targets(Context& c) {
 // ---- Avellaneda-Stoikov -------------------------------------------------------
 
 AsQuote as_quote(double mid, std::int64_t q, double var, double mean_dist, double tau, double gamma, Price best_bid,
-                 Price best_ask) noexcept {
+                 Price best_ask, AsRounding rounding) noexcept {
     AsQuote out;
     const double risk = gamma * var * tau;  // $ per share of inventory
     out.reservation = mid - static_cast<double>(q) * risk;
     // delta/2 = gamma sigma^2 (T-t) / 2 + (1/gamma) ln(1 + gamma/k), with 1/k = mean_dist.
     out.half_spread = std::max(0.5 * risk + std::log1p(gamma * mean_dist) / gamma, 0.005);
-    // Round away from the mid: bid down to the nearest cent (ties down), ask up (ties up).
-    const double xb = (out.reservation - out.half_spread) / 0.01;
+    const double xb = (out.reservation - out.half_spread) / 0.01;  // in ticks
     const double xa = (out.reservation + out.half_spread) / 0.01;
-    Price bid = static_cast<Price>(std::ceil(xb - 0.5)) * kCent;
-    Price ask = static_cast<Price>(std::floor(xa + 0.5)) * kCent;
+    Price bid, ask;
+    if (rounding == AsRounding::nearest) {
+        // Trials 2 and 3: the nearest cent, ties away from the mid.
+        bid = static_cast<Price>(std::ceil(xb - 0.5)) * kCent;
+        ask = static_cast<Price>(std::floor(xa + 0.5)) * kCent;
+    } else {
+        // Rule O as written: always away from the mid. A value within 1e-9 of a
+        // whole tick is that tick (floating-point error from dividing by 0.01).
+        constexpr double kEps = 1e-9;
+        bid = static_cast<Price>(std::floor(xb + kEps)) * kCent;
+        ask = static_cast<Price>(std::ceil(xa - kEps)) * kCent;
+    }
     // Post-only: never cross the real book.
     bid = std::min(bid, best_ask - kCent);
     ask = std::max(ask, best_bid + kCent);
@@ -199,7 +238,8 @@ TwoSidedQuoter::Targets AvellanedaStoikov::targets(Context& c) {
     const double tau = c.now() >= a_.horizon_end_ns
                            ? 0.0
                            : static_cast<double>(a_.horizon_end_ns - c.now()) / static_cast<double>(kSecond);
-    const AsQuote q = as_quote(mid, c.position(), variance_per_second(), mean_exec_distance(), tau, a_.gamma, b, a);
+    const AsQuote q =
+        as_quote(mid, c.position(), variance_per_second(), mean_exec_distance(), tau, a_.gamma, b, a, a_.rounding);
     return {q.bid, q.ask};
 }
 
