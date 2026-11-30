@@ -1,5 +1,7 @@
 # Tickforge
 
+[![CI](https://github.com/noe2971/Tickforge/actions/workflows/ci.yml/badge.svg)](https://github.com/noe2971/Tickforge/actions/workflows/ci.yml)
+
 **A C++20 order book and market-making simulator that replays real Nasdaq data and shows what "filled on touch" backtests get wrong.**
 
 **[Open the interactive replay](https://noe2971.github.io/Tickforge/)**: four minutes of real order flow, with a simulated order's live place in the queue.
