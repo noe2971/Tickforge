@@ -98,4 +98,4 @@ Side-by-side tables are in the [README](../README.md#the-original-run-trial-2-an
 
 ## Reproduce
 
-`tools/reproduce_mm_study.sh 4` reruns trial 4 from `data/01302019_AAPL_MSFT_INTC_COLB.tfc` and checks every CSV byte for byte against `results/mm_study/trial_4/` (`tools/reproduce_mm_study.sh 2` does the same for the original run). See the [README](../README.md) for the data. The interactive version of these results, with a replay of four minutes of the book, is at <https://noe2971.github.io/tickforge/>.
+`tools/reproduce_mm_study.sh 4` reruns trial 4 from `data/01302019_AAPL_MSFT_INTC_COLB.tfc` and checks every CSV byte for byte against `results/mm_study/trial_4/` (`tools/reproduce_mm_study.sh 2` does the same for the original run). See the [README](../README.md) for the data. The interactive version of these results, with a replay of four minutes of the book, is at <https://noe2971.github.io/Tickforge/>.

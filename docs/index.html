@@ -21,8 +21,8 @@
       <a href="#replay">Replay</a>
       <a href="#results">Results</a>
       <a href="#how">How it works</a>
-      <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Write-up</a>
-      <a href="https://github.com/noe2971/tickforge">Source</a>
+      <a href="https://github.com/noe2971/Tickforge/blob/main/docs/writeup.md">Write-up</a>
+      <a href="https://github.com/noe2971/Tickforge">Source</a>
     </nav>
   </div>
 </header>
@@ -103,7 +103,7 @@
 
 <section id="results" class="wrap results">
   <h2>What ignoring the queue does to the numbers</h2>
-  <p class="intro">We ran two market-making strategies on four stocks for one trading day, 30 January 2019, under both fill models and five latencies: 80 runs, all reported. Neither strategy was profitable that day. Net P&amp;L was negative in <span id="netNeg">…</span> of the <span id="runCount">…</span> runs. What these runs measure is how far the naive fill model drifts from the queue-aware one. These charts are trial 4: the pre-registered study with the strategies doing exactly what their rules say. The original run, trial 2, had two bugs, explained in the <a href="https://github.com/noe2971/tickforge#the-original-run-trial-2-and-its-two-bugs">README</a>: an inventory limit that could be passed, and Avellaneda-Stoikov quotes rounded toward the midpoint.</p>
+  <p class="intro">We ran two market-making strategies on four stocks for one trading day, 30 January 2019, under both fill models and five latencies: 80 runs, all reported. Neither strategy was profitable that day. Net P&amp;L was negative in <span id="netNeg">…</span> of the <span id="runCount">…</span> runs. What these runs measure is how far the naive fill model drifts from the queue-aware one. These charts are trial 4: the pre-registered study with the strategies doing exactly what their rules say. The original run, trial 2, had two bugs, explained in the <a href="https://github.com/noe2971/Tickforge#the-original-run-trial-2-and-its-two-bugs">README</a>: an inventory limit that could be passed, and Avellaneda-Stoikov quotes rounded toward the midpoint.</p>
 
   <div class="controls" id="stratControls" role="group" aria-label="Strategy"></div>
 
@@ -143,13 +143,13 @@
     <li><strong>Fill it only when volume reaches it.</strong> A real trade fills the shadow order only after the shares ahead of it have traded or been cancelled. A real order arriving on the other side at its price also fills it, on the assumption that the order would have traded with ours. The naive model skips the queue and fills the whole order the first time anyone trades at its price.</li>
     <li><strong>Delay everything.</strong> Orders reach the exchange after a configurable latency, and a real message stamped at the same instant always wins. The strategy only sees messages delivered to it, so it can never act on the future.</li>
   </ol>
-  <p class="links"><a href="https://github.com/noe2971/tickforge/blob/main/README.md">README</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">Two-page write-up</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/simulator_design.md">Simulator design</a> <a href="https://github.com/noe2971/tickforge/blob/main/docs/order_book_design.md">Order book design</a> <a href="https://github.com/noe2971/tickforge/blob/main/results/mm_study/trial_4/report.md">Full study report</a></p>
+  <p class="links"><a href="https://github.com/noe2971/Tickforge/blob/main/README.md">README</a> <a href="https://github.com/noe2971/Tickforge/blob/main/docs/writeup.md">Two-page write-up</a> <a href="https://github.com/noe2971/Tickforge/blob/main/docs/simulator_design.md">Simulator design</a> <a href="https://github.com/noe2971/Tickforge/blob/main/docs/order_book_design.md">Order book design</a> <a href="https://github.com/noe2971/Tickforge/blob/main/results/mm_study/trial_4/report.md">Full study report</a></p>
 </section>
 </main>
 
 <footer class="foot">
   <div class="wrap">
-    <p><strong>Read these numbers with care.</strong> One trading day, four stocks. Simulated orders never move the market. Hidden liquidity is not modelled. A real order arriving at our price is assumed to trade with us; a post-only order would not. Fees are an assumption: a $0.0030 taker fee and a $0.0020 maker rebate, with no regulatory or clearing fees. The replay above is one four-minute window picked by a fixed rule before any simulation ran; it illustrates the mechanics and is not evidence of an edge. Full list of limitations in the <a href="https://github.com/noe2971/tickforge/blob/main/docs/writeup.md">write-up</a>.</p>
+    <p><strong>Read these numbers with care.</strong> One trading day, four stocks. Simulated orders never move the market. Hidden liquidity is not modelled. A real order arriving at our price is assumed to trade with us; a post-only order would not. Fees are an assumption: a $0.0030 taker fee and a $0.0020 maker rebate, with no regulatory or clearing fees. The replay above is one four-minute window picked by a fixed rule before any simulation ran; it illustrates the mechanics and is not evidence of an edge. Full list of limitations in the <a href="https://github.com/noe2971/Tickforge/blob/main/docs/writeup.md">write-up</a>.</p>
   </div>
 </footer>
 

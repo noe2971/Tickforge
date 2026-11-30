@@ -2,9 +2,9 @@
 
 **A C++20 order book and market-making simulator that replays real Nasdaq data and shows what "filled on touch" backtests get wrong.**
 
-**[Open the interactive replay](https://noe2971.github.io/tickforge/)**: four minutes of real order flow, with a simulated order's live place in the queue.
+**[Open the interactive replay](https://noe2971.github.io/Tickforge/)**: four minutes of real order flow, with a simulated order's live place in the queue.
 
-[![Replay viewer: a 100-share order inside the queue at its price](docs/img/viewer.png)](https://noe2971.github.io/tickforge/)
+[![Replay viewer: a 100-share order inside the queue at its price](docs/img/viewer.png)](https://noe2971.github.io/Tickforge/)
 
 ## The problem
 
@@ -79,7 +79,7 @@ At zero latency, which no real system has; it bounds the queue effect, and every
 | Avellaneda-Stoikov | INTC | -22.20 | -60.97 | 2.10% | 1.67% |
 | Avellaneda-Stoikov | COLB | 70.20 | 88.10 | 3.37% | 1.26% |
 
-Charts, per-latency tables and markout curves: the [interactive results](https://noe2971.github.io/tickforge/#results) and the [two-page write-up](docs/writeup.md).
+Charts, per-latency tables and markout curves: the [interactive results](https://noe2971.github.io/Tickforge/#results) and the [two-page write-up](docs/writeup.md).
 
 ## The original run (trial 2) and its two bugs
 
